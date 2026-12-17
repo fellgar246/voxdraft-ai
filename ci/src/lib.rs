@@ -1,0 +1,23 @@
+//! Selective continuous-integration classification.
+//!
+//! The library is pure. The `voxdraft-ci` binary reads a Git diff and fails
+//! closed when the merge base or the patch cannot be trusted.
+
+#![forbid(unsafe_code)]
+
+mod aggregate;
+mod classify;
+mod diff;
+#[cfg(test)]
+mod foundation;
+mod workflow;
+
+pub use aggregate::{aggregate, AggregateDecision, JobStatus, LaneReport};
+pub use classify::{
+    classify, is_allowlisted_doc, lanes_for_path, Classification, ClassifyError, DiffInput, Lane,
+    PathChange,
+};
+pub use diff::{parse_diff_z, DiffParseError};
+pub use workflow::check_workflow;
+
+pub const WORKFLOW_YML: &str = include_str!("../../.github/workflows/ci.yml");

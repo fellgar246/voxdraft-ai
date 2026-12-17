@@ -1,0 +1,9 @@
+[workspace]
+resolver = "2"
+members = ["crates/voice-core", "ci"]
+
+[workspace.package]
+edition = "2021"
+license = "UNLICENSED"
+publish = false
+rust-version = "1.100.1"

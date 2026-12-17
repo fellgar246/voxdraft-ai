@@ -1,0 +1,103 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  classify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      path_validation: ${{ steps.classify.outputs.path_validation }}
+      ubuntu_portable: ${{ steps.classify.outputs.ubuntu_portable }}
+      ubuntu_ui: ${{ steps.classify.outputs.ubuntu_ui }}
+      macos_native: ${{ steps.classify.outputs.macos_native }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - id: classify
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: cargo run --quiet --locked -p voxdraft-ci -- classify
+
+  path_validation:
+    needs: classify
+    if: needs.classify.result == 'success' && needs.classify.outputs.path_validation == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+          VOXDRAFT_DOCS_ONLY: ${{ needs.classify.outputs.ubuntu_portable == 'false' && needs.classify.outputs.ubuntu_ui == 'false' && needs.classify.outputs.macos_native == 'false' }}
+        run: cargo run --quiet --locked -p voxdraft-ci -- classify
+
+  ubuntu_portable:
+    needs: classify
+    if: needs.classify.result == 'success' && needs.classify.outputs.ubuntu_portable == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - run: cargo test --workspace --locked
+      - run: ./ci/check-voice-core-boundary.sh
+
+  ubuntu_ui:
+    needs: classify
+    if: needs.classify.result == 'success' && needs.classify.outputs.ubuntu_ui == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: ./ci/run-ui-lane.sh
+
+  macos_native:
+    needs: classify
+    if: needs.classify.result == 'success' && needs.classify.outputs.macos_native == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - run: cargo test --workspace --locked
+      - run: cargo check --workspace --locked
+
+  aggregate:
+    needs: [classify, path_validation, ubuntu_portable, ubuntu_ui, macos_native]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: ./ci/aggregate-status.sh
+        env:
+          CLASSIFY_RESULT: ${{ needs.classify.result }}
+          PATH_VALIDATION_SELECTED: ${{ needs.classify.outputs.path_validation }}
+          PATH_VALIDATION_RESULT: ${{ needs.path_validation.result }}
+          UBUNTU_PORTABLE_SELECTED: ${{ needs.classify.outputs.ubuntu_portable }}
+          UBUNTU_PORTABLE_RESULT: ${{ needs.ubuntu_portable.result }}
+          UBUNTU_UI_SELECTED: ${{ needs.classify.outputs.ubuntu_ui }}
+          UBUNTU_UI_RESULT: ${{ needs.ubuntu_ui.result }}
+          MACOS_NATIVE_SELECTED: ${{ needs.classify.outputs.macos_native }}
+          MACOS_NATIVE_RESULT: ${{ needs.macos_native.result }}
