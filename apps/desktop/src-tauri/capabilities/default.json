@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "Local windows may call the shell dispatcher.",
+  "windows": ["main", "overlay", "review"],
+  "permissions": ["core:default", "allow-dispatch"]
+}

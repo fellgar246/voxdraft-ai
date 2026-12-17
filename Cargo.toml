@@ -1,6 +1,11 @@
 [workspace]
 resolver = "2"
-members = ["crates/voice-core", "ci"]
+members = [
+    "crates/voice-core",
+    "crates/platform-macos",
+    "apps/desktop/src-tauri",
+    "ci",
+]
 
 [workspace.package]
 edition = "2021"

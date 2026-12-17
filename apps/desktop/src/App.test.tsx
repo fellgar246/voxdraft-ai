@@ -1,0 +1,152 @@
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { App, RecorderCapsule } from "./App";
+import type { DesktopClient, PublicStatus } from "./types";
+
+const SENTINEL = "SECRET_TRANSCRIPT";
+
+afterEach(() => {
+  cleanup();
+});
+
+function status(overrides: Partial<PublicStatus> = {}): PublicStatus {
+  return {
+    state: "idle",
+    revision: 1,
+    localOnly: false,
+    microphone: "granted",
+    accessibility: "granted",
+    target: "eligible",
+    shortcut: "alt+space",
+    language: "es",
+    message: "Hold the shortcut to dictate on this Mac.",
+    ...overrides,
+  };
+}
+
+function client(overrides: Partial<DesktopClient> = {}): DesktopClient {
+  return {
+    getStatus: vi.fn(async () => status()),
+    configure: vi.fn(async () => ({})),
+    startLocalPreview: vi.fn(async () => ({})),
+    cancel: vi.fn(async () => ({})),
+    readReview: vi.fn(async () => ({ original: SENTINEL })),
+    ...overrides,
+  };
+}
+
+describe("desktop shell", () => {
+  it("offers six destinations and no simulation controls", () => {
+    render(<App client={client()} initialStatus={status()} />);
+    for (const label of [
+      "Home",
+      "Dictation",
+      "Writing",
+      "Dictionary",
+      "Models",
+      "Privacy & usage",
+    ]) {
+      expect(screen.getByRole("button", { name: label })).toBeTruthy();
+    }
+    expect(screen.queryByText(/simulation/i)).toBeNull();
+    expect(document.querySelector(".dots")).toBeNull();
+  });
+
+  it("explains a conflicting shortcut without saving it silently", async () => {
+    const desktop = client({
+      configure: vi.fn(async () => ({
+        code: "SHORTCUT_CONFLICT",
+        message: "That shortcut conflicts with Spotlight.",
+      })),
+    });
+    render(<App client={desktop} initialStatus={status()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Dictation" }));
+    fireEvent.change(screen.getByLabelText("Shortcut"), { target: { value: "meta+space" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save shortcut" }));
+    expect(await screen.findByText(/conflicts with Spotlight/i)).toBeTruthy();
+  });
+
+  it("keeps recording closed for a denied microphone, a secure field and an excluded app", () => {
+    const cases = [
+      status({ microphone: "denied", message: "Microphone access is off. Recording stays closed." }),
+      status({ target: "secure", message: "This field is blocked. VoxDraft will not record here." }),
+      status({ target: "excluded", message: "This app is excluded. Recording stays closed." }),
+    ];
+    for (const current of cases) {
+      const desktop = client();
+      const { unmount } = render(<App client={desktop} initialStatus={current} />);
+      expect(screen.getByRole("button", { name: "Start local preview" })).toHaveProperty(
+        "disabled",
+        true,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Start local preview" }));
+      expect(desktop.startLocalPreview).not.toHaveBeenCalled();
+      expect(screen.getByRole("status").textContent).toContain(current.message);
+      unmount();
+    }
+  });
+
+  it("asks for a deliberate local preview when the field is unknown", () => {
+    const desktop = client();
+    render(
+      <App
+        client={desktop}
+        initialStatus={status({
+          target: "unknown",
+          message: "This destination needs a deliberate local preview.",
+        })}
+      />,
+    );
+    expect(desktop.startLocalPreview).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Start local preview" }));
+    expect(desktop.startLocalPreview).toHaveBeenCalledTimes(1);
+  });
+
+  it("explains accessibility denial and still offers local preview", () => {
+    render(
+      <App
+        client={client()}
+        initialStatus={status({
+          accessibility: "denied",
+          message: "Accessibility access is off. You can start a local preview.",
+        })}
+      />,
+    );
+    expect(screen.getByRole("status").textContent).toMatch(/Accessibility access is off/);
+    expect(screen.getByRole("button", { name: "Start local preview" })).toHaveProperty(
+      "disabled",
+      false,
+    );
+  });
+
+  it("does not show review text in the overlay", () => {
+    const desktop = client();
+    render(
+      <App
+        client={desktop}
+        view="overlay"
+        initialStatus={status({ state: "recording", message: SENTINEL })}
+      />,
+    );
+    expect(screen.getByRole("status").textContent).toContain("Recording");
+    expect(screen.queryByText(SENTINEL)).toBeNull();
+    expect(desktop.readReview).not.toHaveBeenCalled();
+  });
+
+  it("cancels when Escape is pressed", () => {
+    const desktop = client();
+    render(<App client={desktop} initialStatus={status()} />);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(desktop.cancel).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("capsule", () => {
+  it("uses words for the recording state", () => {
+    const { rerender } = render(<RecorderCapsule status={status({ state: "recording" })} />);
+    expect(screen.getByRole("status").textContent).toContain("Recording");
+    rerender(<RecorderCapsule status={status({ state: "decoding" })} />);
+    expect(screen.getByRole("status").textContent).toContain("Processing");
+  });
+});

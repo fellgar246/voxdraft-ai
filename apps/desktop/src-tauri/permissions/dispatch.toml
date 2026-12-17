@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-dispatch"
+description = "Allows a local window to send a shell command."
+commands.allow = ["dispatch"]

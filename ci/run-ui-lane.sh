@@ -4,8 +4,14 @@ set -eu
 cd "$(dirname "$0")/.."
 
 if [ -f apps/desktop/package.json ]; then
-  echo "apps/desktop/package.json exists; the UI lane is not configured in this revision" >&2
-  exit 1
+  if ! command -v npm >/dev/null 2>&1; then
+    echo "npm is required for the desktop UI lane" >&2
+    exit 1
+  fi
+  npm ci --prefix apps/desktop
+  npm --prefix apps/desktop run typecheck
+  npm --prefix apps/desktop run test:ci
+  exit 0
 fi
 
 if [ -d apps/desktop ]; then

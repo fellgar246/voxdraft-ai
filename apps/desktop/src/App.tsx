@@ -1,0 +1,347 @@
+import { useEffect, useState } from "react";
+import {
+  BookA,
+  Box,
+  Home,
+  Mic,
+  PenLine,
+  Shield,
+  type LucideIcon,
+} from "lucide-react";
+
+import type { DesktopClient, DestinationId, PublicStatus, ShellView } from "./types";
+import { destinations } from "./types";
+
+const icons: Record<DestinationId, LucideIcon> = {
+  home: Home,
+  dictation: Mic,
+  writing: PenLine,
+  dictionary: BookA,
+  models: Box,
+  privacy: Shield,
+};
+
+interface AppProps {
+  client: DesktopClient;
+  view?: ShellView;
+  initialStatus?: PublicStatus;
+}
+
+export function App({ client, view = "main", initialStatus }: AppProps) {
+  const [status, setStatus] = useState<PublicStatus | null>(initialStatus ?? null);
+  const [destination, setDestination] = useState<DestinationId>("home");
+
+  useEffect(() => {
+    if (initialStatus || view === "review") {
+      return;
+    }
+    void client.getStatus().then(setStatus);
+  }, [client, initialStatus, view]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        void client.cancel().then(() => client.getStatus().then(setStatus));
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [client]);
+
+  if (view === "overlay") {
+    return <RecorderCapsule status={status} />;
+  }
+  if (view === "review") {
+    return <Review client={client} />;
+  }
+
+  return (
+    <main className="shell">
+      <aside>
+        <div className="brand">
+          <span className="mark" aria-hidden="true">
+            V
+          </span>
+          VoxDraft
+        </div>
+        <nav aria-label="Sections">
+          {destinations.map((item) => {
+            const Icon = icons[item.id];
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-pressed={destination === item.id}
+                onClick={() => setDestination(item.id)}
+              >
+                <Icon aria-hidden="true" size={16} />
+                {item.label}
+              </button>
+            );
+          })}
+        </nav>
+        <p className="side-note">Local model not installed</p>
+      </aside>
+      <section>
+        {status ? (
+          <Screen
+            destination={destination}
+            status={status}
+            client={client}
+            onStatus={setStatus}
+            onNavigate={setDestination}
+          />
+        ) : (
+          <p>Loading status…</p>
+        )}
+      </section>
+    </main>
+  );
+}
+
+function Screen({
+  destination,
+  status,
+  client,
+  onStatus,
+  onNavigate,
+}: {
+  destination: DestinationId;
+  status: PublicStatus;
+  client: DesktopClient;
+  onStatus: (status: PublicStatus) => void;
+  onNavigate: (destination: DestinationId) => void;
+}) {
+  if (destination === "dictation") {
+    return <Dictation client={client} status={status} onStatus={onStatus} />;
+  }
+  if (destination === "writing") {
+    return (
+      <>
+        <h1>Writing</h1>
+        <article className="card">
+          <h2>Raw</h2>
+          <p>Original wording stays on this Mac.</p>
+        </article>
+        <article className="card">
+          <h2>Clean</h2>
+          <p>Filler removal is off. Cloud editing is not available in this build.</p>
+        </article>
+        <article className="card">
+          <h2>Professional, translate, developer</h2>
+          <p>Extended modes arrive after the local path is verified.</p>
+        </article>
+      </>
+    );
+  }
+  if (destination === "dictionary") {
+    return (
+      <>
+        <h1>Dictionary</h1>
+        <p>Whole phrases replace exact speech. Substrings stay unchanged.</p>
+        <article className="card">
+          <h2>fast api</h2>
+          <p>FastAPI</p>
+        </article>
+        <article className="card">
+          <h2>post gres</h2>
+          <p>PostgreSQL</p>
+        </article>
+      </>
+    );
+  }
+  if (destination === "models") {
+    return (
+      <>
+        <h1>Models</h1>
+        <article className="card">
+          <h2>Whisper Base</h2>
+          <p>Not installed. Multilingual weights stay outside the app until you choose them.</p>
+          <button type="button" disabled>
+            Install model
+          </button>
+        </article>
+        <article className="card">
+          <h2>Whisper Small</h2>
+          <p>Available for a later evaluation. Nothing is downloaded from this screen.</p>
+        </article>
+      </>
+    );
+  }
+  if (destination === "privacy") {
+    return (
+      <>
+        <h1>Privacy & usage</h1>
+        <article className="card">
+          <h2>Cloud editing</h2>
+          <p>Off by default. This build does not send text anywhere.</p>
+        </article>
+        <article className="card">
+          <h2>Speech history</h2>
+          <p>Off. Audio and transcripts stay in memory for the current attempt.</p>
+        </article>
+        <article className="card">
+          <h2>Estimated spend</h2>
+          <p>$0.00 of $10.</p>
+          <p className="warning">Dictation pauses at $8 so $2 of the monthly budget stays unused.</p>
+        </article>
+        <article className="card">
+          <h2>Excluded apps</h2>
+          <p>Secure fields and apps on this list never open the microphone.</p>
+        </article>
+      </>
+    );
+  }
+  return <HomeScreen status={status} client={client} onStatus={onStatus} onNavigate={onNavigate} />;
+}
+
+function HomeScreen({
+  status,
+  client,
+  onStatus,
+  onNavigate,
+}: {
+  status: PublicStatus;
+  client: DesktopClient;
+  onStatus: (status: PublicStatus) => void;
+  onNavigate: (destination: DestinationId) => void;
+}) {
+  const previewAllowed = canPreview(status);
+  return (
+    <>
+      <p className="tag">Ready on this Mac</p>
+      <h1>Ready to dictate</h1>
+      <p>Hold {status.shortcut || "the shortcut"} to speak. Release to finish.</p>
+      <p role="status">{status.message}</p>
+      {status.state === "recording" || status.state === "decoding" ? (
+        <RecorderCapsule status={status} />
+      ) : null}
+      <article className="card">
+        <h2>Practice dictation</h2>
+        <p>{status.language === "es" ? "Spanish" : "English"} · Raw · Local</p>
+        <div className="row">
+          <button
+            type="button"
+            className="primary"
+            disabled={!previewAllowed}
+            onClick={() => {
+              if (!previewAllowed) {
+                return;
+              }
+              void client.startLocalPreview().then(() => client.getStatus().then(onStatus));
+            }}
+          >
+            Start local preview
+          </button>
+          <button type="button" onClick={() => onNavigate("dictation")}>
+            Dictation settings
+          </button>
+        </div>
+      </article>
+      <h2>Current setup</h2>
+      <p>Local processing · History off · Cloud off</p>
+    </>
+  );
+}
+
+function canPreview(status: PublicStatus): boolean {
+  if (status.microphone === "denied") {
+    return false;
+  }
+  return status.target !== "secure" && status.target !== "excluded";
+}
+
+function Dictation({
+  client,
+  status,
+  onStatus,
+}: {
+  client: DesktopClient;
+  status: PublicStatus;
+  onStatus: (status: PublicStatus) => void;
+}) {
+  const [shortcut, setShortcut] = useState(status.shortcut);
+  const [language, setLanguage] = useState(status.language);
+  const [notice, setNotice] = useState<string | null>(null);
+  return (
+    <>
+      <h1>Dictation</h1>
+      <form
+        className="card"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void client.configure({ language, shortcut }).then(async (result) => {
+            if (result.code) {
+              setNotice(result.message ?? "That shortcut is unavailable.");
+              return;
+            }
+            setNotice(null);
+            onStatus(await client.getStatus());
+          });
+        }}
+      >
+        <label>
+          Shortcut
+          <input value={shortcut} onChange={(event) => setShortcut(event.target.value)} />
+        </label>
+        <label>
+          Language
+          <select value={language} onChange={(event) => setLanguage(event.target.value)}>
+            <option value="es">Spanish</option>
+            <option value="en">English</option>
+          </select>
+        </label>
+        <p>Microphone: {status.microphone === "granted" ? "allowed" : "off"}</p>
+        {notice ? <p className="warning">{notice}</p> : null}
+        <button type="submit" className="primary">
+          Save shortcut
+        </button>
+      </form>
+    </>
+  );
+}
+
+export function RecorderCapsule({ status }: { status: PublicStatus | null }) {
+  const label =
+    status?.state === "recording"
+      ? "Recording"
+      : status?.state === "decoding"
+        ? "Processing"
+        : "Ready";
+  return (
+    <div className="capsule" role="status">
+      <span>{label}</span>
+      {status?.state === "recording" ? <span className="timer">00:00</span> : null}
+    </div>
+  );
+}
+
+function Review({ client }: { client: DesktopClient }) {
+  const [original, setOriginal] = useState("");
+  const [note, setNote] = useState("Loading review…");
+  useEffect(() => {
+    void client.readReview().then((result) => {
+      if (result.code || result.original === undefined) {
+        setNote("Review text is unavailable in this window.");
+        setOriginal("");
+        return;
+      }
+      setOriginal(result.original);
+      setNote("Plain text only. Nothing is inserted from this build.");
+    });
+  }, [client]);
+  return (
+    <section className="review">
+      <h1>Review your text</h1>
+      <p role="status">{note}</p>
+      <label>
+        Original
+        <textarea readOnly value={original} />
+      </label>
+      <label>
+        Edited
+        <textarea defaultValue="" />
+      </label>
+    </section>
+  );
+}

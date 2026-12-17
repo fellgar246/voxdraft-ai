@@ -1,0 +1,50 @@
+export type ShellView = "main" | "overlay" | "review";
+
+export type Phase = "idle" | "recording" | "decoding" | "reviewing" | "committing";
+
+export type AccessState = "granted" | "denied";
+
+export type TargetState =
+  | "eligible"
+  | "unknown"
+  | "secure"
+  | "excluded"
+  | "terminal"
+  | "selection";
+
+export interface PublicStatus {
+  state: Phase;
+  revision: number;
+  localOnly: boolean;
+  microphone: AccessState;
+  accessibility: AccessState;
+  target: TargetState;
+  shortcut: string;
+  language: string;
+  message: string;
+}
+
+export interface CommandResult {
+  code?: string;
+  message?: string;
+  original?: string;
+}
+
+export interface DesktopClient {
+  getStatus(): Promise<PublicStatus>;
+  configure(input: { language: string; shortcut: string }): Promise<CommandResult>;
+  startLocalPreview(): Promise<CommandResult>;
+  cancel(): Promise<CommandResult>;
+  readReview(): Promise<CommandResult>;
+}
+
+export const destinations = [
+  { id: "home", label: "Home" },
+  { id: "dictation", label: "Dictation" },
+  { id: "writing", label: "Writing" },
+  { id: "dictionary", label: "Dictionary" },
+  { id: "models", label: "Models" },
+  { id: "privacy", label: "Privacy & usage" },
+] as const;
+
+export type DestinationId = (typeof destinations)[number]["id"];

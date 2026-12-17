@@ -5,6 +5,8 @@ VoxDraft is a local dictation application. macOS is the first platform. The sess
 ## Layout
 
 - `crates/voice-core` — session state, effect claims, and the coordinator
+- `crates/platform-macos` — permission, shortcut, and IPC ports
+- `apps/desktop` — React shell and Tauri host
 - `ci` — diff classification for selective continuous integration
 - `.github/workflows/ci.yml` — one aggregate check over the selected lanes
 
@@ -14,8 +16,11 @@ From this directory:
 
 ```sh
 cargo test -p voice-core
-cargo test -p voxdraft-ci
+cargo test -p platform-macos
 cargo tree -p voice-core
+cargo check -p voxdraft-desktop
+npm --prefix apps/desktop run typecheck
+npm --prefix apps/desktop run test:ci
 ```
 
 Continuous integration does not download speech models, call cloud APIs, sign builds, or publish artefacts.

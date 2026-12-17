@@ -3,6 +3,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use crate::clock::Clock;
+use crate::gate::{StartGate, StartIntent};
 use crate::model::{Generation, Session, SessionId};
 use crate::ports::{CancelToken, CaptureDevice, Inserter, Recogniser, TranscribeContext};
 use crate::reducer::{
@@ -70,6 +71,17 @@ impl<C: Clock> Coordinator<C> {
         self.next_session = self.next_session.saturating_add(1);
         let new_session_id = SessionId::new(self.next_session);
         self.dispatch(DomainEvent::KeyDown { new_session_id })
+    }
+
+    /// Starts capture only when the supplied permission and target gate allows it.
+    pub fn request_start(&mut self, intent: StartIntent, gate: StartGate) -> CommandOutput {
+        self.next_session = self.next_session.saturating_add(1);
+        let new_session_id = SessionId::new(self.next_session);
+        self.dispatch(DomainEvent::RequestStart {
+            new_session_id,
+            intent,
+            gate,
+        })
     }
 
     pub fn release(&mut self) -> CommandOutput {

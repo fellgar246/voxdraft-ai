@@ -108,10 +108,11 @@ pub struct Session {
     pub(crate) write_claim: Option<WriteClaim>,
     pub(crate) write_blocked: bool,
     pub(crate) capture_open: bool,
+    pub(crate) local_only: bool,
 }
 
 impl Session {
-    pub(crate) fn start(id: SessionId, now_ms: u64) -> Self {
+    pub(crate) fn start(id: SessionId, now_ms: u64, local_only: bool) -> Self {
         Self {
             id,
             generation: Generation::new(1),
@@ -122,6 +123,7 @@ impl Session {
             write_claim: None,
             write_blocked: false,
             capture_open: true,
+            local_only,
         }
     }
 
@@ -155,5 +157,9 @@ impl Session {
 
     pub fn write_blocked(&self) -> bool {
         self.write_blocked
+    }
+
+    pub fn local_only(&self) -> bool {
+        self.local_only
     }
 }

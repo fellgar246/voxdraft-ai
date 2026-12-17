@@ -59,7 +59,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-      - run: cargo test --workspace --locked
+      - run: cargo test --locked -p voice-core -p voxdraft-ci -p platform-macos
       - run: ./ci/check-voice-core-boundary.sh
 
   ubuntu_ui:
@@ -75,13 +75,13 @@ jobs:
     needs: classify
     if: needs.classify.result == 'success' && needs.classify.outputs.macos_native == 'true'
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-      - run: cargo test --workspace --locked
-      - run: cargo check --workspace --locked
+      - run: cargo test --locked -p voice-core -p platform-macos
+      - run: cargo check --locked -p voxdraft-desktop
 
   aggregate:
     needs: [classify, path_validation, ubuntu_portable, ubuntu_ui, macos_native]

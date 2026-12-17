@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use crate::gate::{authorise_start, LocalMode, StartBlock, StartGate, StartIntent};
 use crate::model::{Generation, Phase, Revision, Session, SessionId, WriteClaim, PROTOCOL_VERSION};
 
 /// Trusted window identity supplied by native code.
@@ -54,13 +55,22 @@ pub enum InsertOutcome {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DomainEvent {
-    KeyDown { new_session_id: SessionId },
+    KeyDown {
+        new_session_id: SessionId,
+    },
+    RequestStart {
+        new_session_id: SessionId,
+        intent: StartIntent,
+        gate: StartGate,
+    },
     Release,
     Cancel,
     Final(FinalTranscript),
     Command(DomainCommand),
     ConfirmWrite,
-    WriteSettled { outcome: InsertOutcome },
+    WriteSettled {
+        outcome: InsertOutcome,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -101,6 +111,7 @@ pub enum CommandOutput {
     Empty,
     Denied,
     Rejected(RejectCode),
+    StartBlocked { reason: StartBlock },
     Review { original: String },
 }
 
@@ -109,7 +120,10 @@ impl CommandOutput {
     pub fn disclosed_text(&self) -> Option<&str> {
         match self {
             CommandOutput::Review { original } => Some(original.as_str()),
-            CommandOutput::Empty | CommandOutput::Denied | CommandOutput::Rejected(_) => None,
+            CommandOutput::Empty
+            | CommandOutput::Denied
+            | CommandOutput::Rejected(_)
+            | CommandOutput::StartBlocked { .. } => None,
         }
     }
 }
@@ -149,7 +163,14 @@ pub struct Outcome {
 /// Pure session transition. `now_ms` comes from an injected clock.
 pub fn reduce(state: &CoreState, event: &DomainEvent, now_ms: u64) -> Outcome {
     match event {
-        DomainEvent::KeyDown { new_session_id } => key_down(state, *new_session_id, now_ms),
+        DomainEvent::KeyDown { new_session_id } => {
+            open_session(state, *new_session_id, now_ms, false)
+        }
+        DomainEvent::RequestStart {
+            new_session_id,
+            intent,
+            gate,
+        } => request_start(state, *new_session_id, *intent, *gate, now_ms),
         DomainEvent::Release => release(state, now_ms),
         DomainEvent::Cancel => cancel(state),
         DomainEvent::Final(transcript) => accept_final(state, transcript, now_ms),
@@ -167,11 +188,37 @@ fn unchanged(state: &CoreState) -> Outcome {
     }
 }
 
-fn key_down(state: &CoreState, new_session_id: SessionId, now_ms: u64) -> Outcome {
+fn request_start(
+    state: &CoreState,
+    new_session_id: SessionId,
+    intent: StartIntent,
+    gate: StartGate,
+    now_ms: u64,
+) -> Outcome {
     if state.session.is_some() {
         return unchanged(state);
     }
-    let session = Session::start(new_session_id, now_ms);
+    match authorise_start(intent, gate) {
+        Ok(LocalMode::Standard) => open_session(state, new_session_id, now_ms, false),
+        Ok(LocalMode::Forced) => open_session(state, new_session_id, now_ms, true),
+        Err(reason) => Outcome {
+            state: state.clone(),
+            effects: Vec::new(),
+            output: CommandOutput::StartBlocked { reason },
+        },
+    }
+}
+
+fn open_session(
+    state: &CoreState,
+    new_session_id: SessionId,
+    now_ms: u64,
+    local_only: bool,
+) -> Outcome {
+    if state.session.is_some() {
+        return unchanged(state);
+    }
+    let session = Session::start(new_session_id, now_ms, local_only);
     let effect = Effect::OpenCapture {
         session_id: session.id,
         generation: session.generation,
