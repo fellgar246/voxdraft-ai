@@ -14,6 +14,7 @@ enum Job {
     Decode {
         session_id: SessionId,
         generation: Generation,
+        language: String,
     },
     Shutdown,
 }
@@ -25,6 +26,7 @@ pub struct Coordinator<C: Clock> {
     next_session: u64,
     capture: Box<dyn CaptureDevice>,
     inserter: Box<dyn Inserter>,
+    language: String,
     jobs: Option<Sender<Job>>,
     completions: Receiver<FinalTranscript>,
     worker: Option<JoinHandle<()>>,
@@ -52,6 +54,7 @@ impl<C: Clock> Coordinator<C> {
             next_session: 0,
             capture,
             inserter,
+            language: "es".to_string(),
             jobs: Some(job_tx),
             completions: done_rx,
             worker: Some(worker),
@@ -82,6 +85,10 @@ impl<C: Clock> Coordinator<C> {
             intent,
             gate,
         })
+    }
+
+    pub fn set_language(&mut self, language: &str) {
+        self.language = language.to_string();
     }
 
     pub fn release(&mut self) -> CommandOutput {
@@ -139,6 +146,7 @@ impl<C: Clock> Coordinator<C> {
                         let _ = jobs.send(Job::Decode {
                             session_id,
                             generation,
+                            language: self.language.clone(),
                         });
                     }
                 }
@@ -184,11 +192,13 @@ fn worker_loop(
             Job::Decode {
                 session_id,
                 generation,
+                language,
             } => {
                 let ctx = TranscribeContext {
                     session_id,
                     generation,
                     cancel: cancel.clone(),
+                    language,
                 };
                 if let Some(text) = recogniser.transcribe(&ctx) {
                     if done

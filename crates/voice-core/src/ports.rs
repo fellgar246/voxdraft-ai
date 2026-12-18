@@ -32,6 +32,8 @@ pub struct TranscribeContext {
     pub session_id: SessionId,
     pub generation: Generation,
     pub cancel: CancelToken,
+    /// Explicit dictation language, `es` or `en`.
+    pub language: String,
 }
 
 /// Capture device port. Implementations must not re-enter the coordinator.

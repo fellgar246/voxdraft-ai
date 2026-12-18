@@ -29,6 +29,8 @@ mod tests {
     fn workspace_members_are_the_foundation_crates() {
         let manifest = include_str!("../../Cargo.toml");
         assert!(manifest.contains("crates/voice-core"));
+        assert!(manifest.contains("crates/audio-engine"));
+        assert!(manifest.contains("crates/speech-engine"));
         assert!(manifest.contains("crates/platform-macos"));
         assert!(manifest.contains("apps/desktop/src-tauri"));
         assert!(manifest.contains("\"ci\""));

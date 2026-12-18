@@ -151,22 +151,7 @@ function Screen({
     );
   }
   if (destination === "models") {
-    return (
-      <>
-        <h1>Models</h1>
-        <article className="card">
-          <h2>Whisper Base</h2>
-          <p>Not installed. Multilingual weights stay outside the app until you choose them.</p>
-          <button type="button" disabled>
-            Install model
-          </button>
-        </article>
-        <article className="card">
-          <h2>Whisper Small</h2>
-          <p>Available for a later evaluation. Nothing is downloaded from this screen.</p>
-        </article>
-      </>
-    );
+    return <Models client={client} />;
   }
   if (destination === "privacy") {
     return (
@@ -216,10 +201,11 @@ function HomeScreen({
       {status.state === "recording" || status.state === "decoding" ? (
         <RecorderCapsule status={status} />
       ) : null}
-      <article className="card">
-        <h2>Practice dictation</h2>
-        <p>{status.language === "es" ? "Spanish" : "English"} · Raw · Local</p>
-        <div className="row">
+        <article className="card">
+          <h2>Practice dictation</h2>
+          <p>{status.language === "es" ? "Spanish" : "English"} · Raw · Local</p>
+          <PracticeField client={client} state={status.state} />
+          <div className="row">
           <button
             type="button"
             className="primary"
@@ -240,6 +226,67 @@ function HomeScreen({
       </article>
       <h2>Current setup</h2>
       <p>Local processing · History off · Cloud off</p>
+    </>
+  );
+}
+
+function PracticeField({ client, state }: { client: DesktopClient; state: PublicStatus["state"] }) {
+  const [text, setText] = useState("");
+  useEffect(() => {
+    void client.readPractice().then((result) => {
+      if (!result.code && result.original !== undefined) {
+        setText(result.original);
+      }
+    });
+  }, [client, state]);
+  return (
+    <label>
+      Practice text
+      <textarea readOnly value={text} />
+    </label>
+  );
+}
+
+function Models({ client }: { client: DesktopClient }) {
+  const [consent, setConsent] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const catalogue = [
+    ["base", "Whisper Base", "142 MB", "models/base"],
+    ["small", "Whisper Small", "466 MB", "models/small"],
+  ] as const;
+  return (
+    <>
+      <h1>Models</h1>
+      {catalogue.map(([id, name, size, destination]) => (
+        <article className="card" key={id}>
+          <h2>{name}</h2>
+          <p>Source: local file you choose. Size: {size}. Destination: {destination}.</p>
+          <p>Weights stay outside the app. This screen does not download them.</p>
+        </article>
+      ))}
+      <label>
+        <input
+          type="checkbox"
+          checked={consent}
+          onChange={(event) => setConsent(event.target.checked)}
+        />
+        Install only a file whose digest is already pinned
+      </label>
+      <button
+        type="button"
+        disabled={!consent}
+        onClick={() => {
+          if (!consent) {
+            return;
+          }
+          void client.installModel({ model: "base", confirmed: true }).then((result) => {
+            setNotice(result.message ?? "The model was not installed.");
+          });
+        }}
+      >
+        Install verified file
+      </button>
+      {notice ? <p className="warning">{notice}</p> : null}
     </>
   );
 }

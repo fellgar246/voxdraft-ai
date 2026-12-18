@@ -32,6 +32,11 @@ function client(overrides: Partial<DesktopClient> = {}): DesktopClient {
     startLocalPreview: vi.fn(async () => ({})),
     cancel: vi.fn(async () => ({})),
     readReview: vi.fn(async () => ({ original: SENTINEL })),
+    readPractice: vi.fn(async () => ({ original: "" })),
+    installModel: vi.fn(async () => ({
+      code: "MODEL_UNPINNED",
+      message: "No pinned model file is on this Mac. Nothing was downloaded.",
+    })),
     ...overrides,
   };
 }
@@ -132,6 +137,32 @@ describe("desktop shell", () => {
     expect(screen.getByRole("status").textContent).toContain("Recording");
     expect(screen.queryByText(SENTINEL)).toBeNull();
     expect(desktop.readReview).not.toHaveBeenCalled();
+  });
+
+  it("puts the final transcript in the practice field and not in the capsule", async () => {
+    const desktop = client({
+      readPractice: vi.fn(async () => ({ original: "Buenos días" })),
+    });
+    const { unmount } = render(
+      <App client={desktop} initialStatus={status({ state: "reviewing" })} />,
+    );
+    expect(await screen.findByDisplayValue("Buenos días")).toBeTruthy();
+    unmount();
+    render(<RecorderCapsule status={status({ state: "decoding" })} />);
+    expect(screen.queryByText("Buenos días")).toBeNull();
+    expect(screen.getByText("Processing")).toBeTruthy();
+  });
+
+  it("requires consent and does not download a model", async () => {
+    const desktop = client();
+    render(<App client={desktop} initialStatus={status()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Models" }));
+    const install = screen.getByRole("button", { name: "Install verified file" });
+    expect(install).toHaveProperty("disabled", true);
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(install);
+    expect(await screen.findByText(/Nothing was downloaded/i)).toBeTruthy();
+    expect(desktop.installModel).toHaveBeenCalledWith({ model: "base", confirmed: true });
   });
 
   it("cancels when Escape is pressed", () => {

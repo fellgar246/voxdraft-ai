@@ -1,10 +1,12 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/voice-core",
-    "crates/platform-macos",
-    "apps/desktop/src-tauri",
-    "ci",
+  "crates/voice-core",
+  "crates/audio-engine",
+  "crates/speech-engine",
+  "crates/platform-macos",
+  "apps/desktop/src-tauri",
+  "ci",
 ]
 
 [workspace.package]

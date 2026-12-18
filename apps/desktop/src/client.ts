@@ -50,6 +50,15 @@ export function createClosedClient(): DesktopClient {
     async readReview() {
       return { code: "PERMISSION_DENIED" };
     },
+    async readPractice() {
+      return { original: "" };
+    },
+    async installModel() {
+      return {
+        code: "MODEL_UNPINNED",
+        message: "No pinned model file is on this Mac. Nothing was downloaded.",
+      };
+    },
   };
 }
 
@@ -90,6 +99,22 @@ export function createTauriClient(): DesktopClient {
         command: "read_review",
         sessionId: "current",
         expectedRevision: 0,
+      }) as Promise<CommandResult>;
+    },
+    async readPractice() {
+      return dispatch({
+        v: 1,
+        requestId: requestId(),
+        command: "read_practice",
+      }) as Promise<CommandResult>;
+    },
+    async installModel(input) {
+      return dispatch({
+        v: 1,
+        requestId: requestId(),
+        command: "install_model",
+        model: input.model,
+        confirmed: input.confirmed,
       }) as Promise<CommandResult>;
     },
   };

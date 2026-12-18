@@ -36,6 +36,8 @@ export interface DesktopClient {
   startLocalPreview(): Promise<CommandResult>;
   cancel(): Promise<CommandResult>;
   readReview(): Promise<CommandResult>;
+  readPractice(): Promise<CommandResult>;
+  installModel(input: { model: "base" | "small"; confirmed: boolean }): Promise<CommandResult>;
 }
 
 export const destinations = [

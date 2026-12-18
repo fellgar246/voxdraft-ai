@@ -9,6 +9,7 @@ const ALLOWED = new Set([
   "shortcut",
   "confirmed",
   "action",
+  "model",
 ]);
 
 export type ParseResult =

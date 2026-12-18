@@ -117,6 +117,7 @@ impl<C: Clock> DesktopShell<C> {
         }
         configure_shortcut(&mut self.shortcuts, shortcut).map_err(ShellConfigError::Shortcut)?;
         self.language = language.to_string();
+        self.coordinator.set_language(language);
         Ok(())
     }
 

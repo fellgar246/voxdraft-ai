@@ -16,6 +16,7 @@ const ALLOWED: &[&str] = &[
     "shortcut",
     "confirmed",
     "action",
+    "model",
 ];
 
 pub fn window_role(label: &str) -> Option<WindowRole> {
@@ -84,7 +85,9 @@ fn dispatch<C: Clock>(
             shell.coordinator_mut().release();
             status(shell)
         }
-        "set_cloud_consent" | "install_model" => error("CLOUD_DISABLED"),
+        "set_cloud_consent" => error("CLOUD_DISABLED"),
+        "install_model" => install_model(native, object),
+        "read_practice" => read_practice(shell, native),
         "get_budget" => json!({
             "v": 1,
             "month": "utc",
@@ -184,6 +187,35 @@ fn read_review<C: Clock>(
         .to_string(),
         _ => error("PERMISSION_DENIED"),
     }
+}
+
+fn install_model(native: WindowRole, object: &Map<String, Value>) -> String {
+    if native != WindowRole::Main {
+        return error("PERMISSION_DENIED");
+    }
+    if object.get("confirmed").and_then(Value::as_bool) != Some(true) {
+        return error("CONSENT_REQUIRED");
+    }
+    let Some(model) = object.get("model").and_then(Value::as_str) else {
+        return error("INVALID_PAYLOAD");
+    };
+    if model != "base" && model != "small" {
+        return error("INVALID_PAYLOAD");
+    }
+    // Digests for the published weights are not pinned in this build, so the
+    // shell refuses the file instead of downloading or activating it.
+    error("MODEL_UNPINNED")
+}
+
+fn read_practice<C: Clock>(shell: &DesktopShell<C>, native: WindowRole) -> String {
+    if native != WindowRole::Main {
+        return error("PERMISSION_DENIED");
+    }
+    let text = shell
+        .coordinator_session()
+        .and_then(|session| session.accepted_final())
+        .unwrap_or("");
+    json!({ "v": 1, "original": text }).to_string()
 }
 
 fn resolve_review<C: Clock>(shell: &mut DesktopShell<C>, native: WindowRole) -> String {
@@ -322,6 +354,44 @@ mod tests {
         );
         assert!(!response.contains(SENTINEL));
         assert!(response.contains("\"state\":\"reviewing\""));
+    }
+
+    #[test]
+    fn practice_text_stays_on_the_main_window() {
+        let (mut shell, recogniser) = DesktopShell::test(granted(TargetKind::Eligible));
+        shell.hold_shortcut();
+        shell.coordinator_mut().release();
+        recogniser.publish(SENTINEL);
+        assert!(shell
+            .coordinator_mut()
+            .recv_completion(std::time::Duration::from_secs(2)));
+        let body = r#"{"v":1,"requestId":"practice-1","command":"read_practice"}"#;
+        let overlay = handle_json(&mut shell, WindowRole::Overlay, body);
+        assert!(!overlay.contains(SENTINEL));
+        let main = handle_json(
+            &mut shell,
+            WindowRole::Main,
+            r#"{"v":1,"requestId":"practice-2","command":"read_practice"}"#,
+        );
+        assert!(main.contains(SENTINEL));
+    }
+
+    #[test]
+    fn install_requires_consent_and_does_not_invent_a_model() {
+        let (mut shell, _) = DesktopShell::test(granted(TargetKind::Eligible));
+        let missing = handle_json(
+            &mut shell,
+            WindowRole::Main,
+            r#"{"v":1,"requestId":"model-1","command":"install_model","model":"base"}"#,
+        );
+        assert!(missing.contains("CONSENT_REQUIRED"));
+        let unpinned = handle_json(
+            &mut shell,
+            WindowRole::Main,
+            r#"{"v":1,"requestId":"model-2","command":"install_model","model":"base","confirmed":true}"#,
+        );
+        assert!(unpinned.contains("MODEL_UNPINNED"));
+        assert!(!unpinned.contains("http"));
     }
 
     #[test]
