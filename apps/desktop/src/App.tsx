@@ -548,6 +548,7 @@ function ExtendedModes({
     <article className="card">
       <h2>Professional, translate, developer</h2>
       <p>These modes stay off for wider use until the held-out evaluation. Paid calls stay disabled. This is not live AI.</p>
+      <p>Rewrite evaluation stays pending. Synthetic fixtures are not an acceptance pass.</p>
       <label>
         <input
           type="checkbox"

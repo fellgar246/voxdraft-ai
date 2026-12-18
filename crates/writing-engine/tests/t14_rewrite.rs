@@ -60,6 +60,7 @@ fn request(original: &str, revision: u64, paid_enabled: bool) -> CloudCleanReque
         price_version: 1,
         consent_revision: revision,
         paid_enabled,
+        rewrite_paused: false,
     }
 }
 
@@ -174,6 +175,7 @@ fn timeout_and_revocation_after_send_retain_the_charge() {
             price_version: 1,
             consent_revision: revision,
             paid_enabled: true,
+            rewrite_paused: false,
         },
         |_| {},
         |_| {},
@@ -204,6 +206,7 @@ fn timeout_and_revocation_after_send_retain_the_charge() {
             price_version: 1,
             consent_revision: revision,
             paid_enabled: true,
+            rewrite_paused: false,
         },
         |consent| consent.revoke(),
         |_| {},

@@ -11,6 +11,7 @@ pub struct CloudCleanRequest<'a> {
     pub price_version: i64,
     pub consent_revision: u64,
     pub paid_enabled: bool,
+    pub rewrite_paused: bool,
 }
 
 /// Gate a Clean rewrite. Production keeps `paid_enabled` false and places no call.
@@ -24,6 +25,7 @@ pub fn attempt_cloud_clean<R: Rewriter>(
     after_send: impl FnOnce(&mut Consent),
 ) -> RewriteOutcome {
     if !request.paid_enabled
+        || request.rewrite_paused
         || inspect(foundation).is_err()
         || !consent.allows(request.consent_revision)
     {

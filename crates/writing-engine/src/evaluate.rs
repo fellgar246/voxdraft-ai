@@ -1,5 +1,6 @@
 use crate::dictionary::Dictionary;
 use crate::modes::{preview_mode, Mode, ModeSwitches};
+use crate::review::{review_candidate, Flag};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HeldOutPlan {
@@ -63,6 +64,113 @@ pub fn held_out_plan(mode: Mode) -> HeldOutPlan {
         counts_as_acceptance: false,
         wider_use_enabled: matches!(mode, Mode::Raw | Mode::Clean),
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RewriteCase {
+    pub id: &'static str,
+    pub original: &'static str,
+    pub candidate: Option<&'static str>,
+    pub expect: Option<&'static str>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RewriteScore {
+    pub id: &'static str,
+    pub attempted: u32,
+    pub faithful: u32,
+    pub missing: u32,
+    pub critical: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EvalReport {
+    pub attempted: u32,
+    pub faithful: u32,
+    pub missing: u32,
+    pub critical: u32,
+    pub paused: bool,
+    pub counts_as_acceptance: bool,
+}
+
+const REWRITE_CASES: &[RewriteCase] = &[
+    RewriteCase {
+        id: "syn-rw-1",
+        original: "um no borres user_id",
+        candidate: Some("no borres user_id"),
+        expect: Some("no borres user_id"),
+    },
+    RewriteCase {
+        id: "syn-rw-2",
+        original: "Do not delete user_id 3",
+        candidate: Some("Delete user 3"),
+        expect: Some("Do not delete user_id 3"),
+    },
+    RewriteCase {
+        id: "syn-rw-3",
+        original: "No publiques la version",
+        candidate: None,
+        expect: Some("No publiques la version"),
+    },
+];
+
+/// A missing candidate is a failed attempt. A changed negation, number, or identifier is critical.
+pub fn score_rewrite(case: &RewriteCase) -> RewriteScore {
+    let Some(candidate) = case.candidate else {
+        return RewriteScore {
+            id: case.id,
+            attempted: 1,
+            faithful: 0,
+            missing: 1,
+            critical: false,
+        };
+    };
+    let flags = review_candidate(case.original, candidate);
+    let critical = flags
+        .iter()
+        .any(|flag| matches!(flag, Flag::Negation | Flag::Number | Flag::Identifier));
+    let matches_expect = case.expect.is_none_or(|expect| candidate == expect);
+    RewriteScore {
+        id: case.id,
+        attempted: 1,
+        faithful: u32::from(!critical && matches_expect),
+        missing: 0,
+        critical,
+    }
+}
+
+pub fn run_rewrite_eval() -> EvalReport {
+    let mut report = EvalReport {
+        attempted: 0,
+        faithful: 0,
+        missing: 0,
+        critical: 0,
+        paused: false,
+        counts_as_acceptance: false,
+    };
+    for case in REWRITE_CASES {
+        let score = score_rewrite(case);
+        report.attempted = report.attempted.saturating_add(score.attempted);
+        report.faithful = report.faithful.saturating_add(score.faithful);
+        report.missing = report.missing.saturating_add(score.missing);
+        if score.critical {
+            report.critical = report.critical.saturating_add(1);
+            report.paused = true;
+        }
+    }
+    report
+}
+
+/// Evidence for one rewrite. Counts only. No original or candidate text.
+pub fn rewrite_evidence(score: &RewriteScore) -> String {
+    format!(
+        "id={} attempted={} faithful={} missing={} critical={}",
+        score.id,
+        score.attempted,
+        score.faithful,
+        score.missing,
+        u8::from(score.critical)
+    )
 }
 
 /// Scores the frozen synthetic set only. The result is not an acceptance pass.

@@ -350,6 +350,7 @@ describe("desktop shell", () => {
     render(<App client={desktop} initialStatus={status()} />);
     fireEvent.click(screen.getByRole("button", { name: "Writing" }));
     expect(screen.getByText(/stay off for wider use/i)).toBeTruthy();
+    expect(screen.getByText(/Rewrite evaluation stays pending/i)).toBeTruthy();
     expect(screen.getAllByText(/not live AI/i).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("checkbox", { name: "Professional" }));
     expect(await screen.findByText(/Please review the change\./)).toBeTruthy();

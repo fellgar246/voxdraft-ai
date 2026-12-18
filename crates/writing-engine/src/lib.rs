@@ -15,7 +15,10 @@ mod review;
 
 pub use clean::{clean_locally, MODE_INSTRUCTIONS};
 pub use dictionary::{apply_dictionary, Dictionary, DictionaryError};
-pub use evaluate::{held_out_plan, run_frozen, FrozenCase, HeldOutPlan};
+pub use evaluate::{
+    held_out_plan, rewrite_evidence, run_frozen, run_rewrite_eval, score_rewrite, EvalReport,
+    FrozenCase, HeldOutPlan, RewriteCase, RewriteScore,
+};
 pub use gated::{attempt_cloud_clean, CloudCleanRequest};
 pub use modes::{preview_mode, Mode, ModePreview, ModeSwitches};
 pub use review::{adds_commitment, review_candidate, Flag};
