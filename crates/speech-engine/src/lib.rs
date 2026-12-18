@@ -4,24 +4,32 @@
 //! A file is activated only after consent, a pinned digest, and a successful
 //! load. Nothing in this crate opens a socket. The whisper.cpp adapter is
 //! compiled only with the `whisper` feature. Cold load, warm decode, peak
-//! memory, and release-to-preview time are stored in separate fields. The
-//! ten-clip Base versus Small pilot is recorded as pending until those timings
-//! are supplied from a device run.
+//! memory, and release-to-preview time are stored in separate fields. Raw WER
+//! and technical accuracy can be scored from frozen pairs. The ten-clip Base
+//! versus Small pilot stays pending until those timings come from a device run,
+//! and that smoke run never counts as acceptance.
 
 #![forbid(unsafe_code)]
 
+mod bench;
 mod digest;
 mod install;
 mod pins;
+mod score;
 #[cfg(feature = "whisper")]
 mod whisper;
 
+pub use bench::{
+    accumulate, choose, evidence_line, record_timing, score_clip, BenchReport, ClipScore,
+    ModelChoice, ModelScore, TUNING_CLIPS,
+};
 pub use digest::sha256;
 pub use install::{
     active_file, catalogue_label, InstallError, Installer, Language, LoadError, LocalModel,
     ModelId, Pilot, Pin, Timing,
 };
 pub use pins::{digest_hex, published_pins, source_file, source_url, BASE_BYTES, SMALL_BYTES};
+pub use score::{technical_hits, wer_ratio, word_error};
 #[cfg(feature = "whisper")]
 pub use whisper::WhisperRuntime;
 
