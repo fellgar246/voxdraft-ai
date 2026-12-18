@@ -59,6 +59,9 @@ export function createClosedClient(): DesktopClient {
         message: "No pinned model file is on this Mac. Nothing was downloaded.",
       };
     },
+    async resolveReview() {
+      return { result: "discarded" } as CommandResult;
+    },
   };
 }
 
@@ -115,6 +118,14 @@ export function createTauriClient(): DesktopClient {
         command: "install_model",
         model: input.model,
         confirmed: input.confirmed,
+      }) as Promise<CommandResult>;
+    },
+    async resolveReview(input) {
+      return dispatch({
+        v: 1,
+        requestId: requestId(),
+        command: "resolve_review",
+        action: input.action,
       }) as Promise<CommandResult>;
     },
   };

@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use voice_core::{Access, TargetKind};
 use voice_core::{
     CaptureEvent, Clock, CommandKind, CommandOutput, Coordinator, DomainCommand, FakeClock,
-    ManualRecogniser, MemoryCapture, MemoryInserter, Recogniser, StartBlock, StartGate,
-    StartIntent, SystemClock, WindowRole, PROTOCOL_VERSION,
+    FocusSnapshot, ManualRecogniser, MemoryCapture, MemoryInserter, Recogniser, StartBlock,
+    StartGate, StartIntent, SystemClock, WindowRole, PROTOCOL_VERSION,
 };
 
 use crate::probes::{FailClosedProbes, Probes};
@@ -18,6 +18,9 @@ pub struct DesktopShell<C: Clock> {
     probes: Probes,
     shortcuts: ShortcutBook,
     language: String,
+    focus_window: u64,
+    focus_field: u64,
+    clipboard: String,
     responses: BTreeMap<String, String>,
 }
 
@@ -73,6 +76,9 @@ impl<C: Clock> DesktopShell<C> {
             probes,
             shortcuts: ShortcutBook::default(),
             language: "es".to_string(),
+            focus_window: 1,
+            focus_field: 1,
+            clipboard: "CLIPBOARD_KEEP".to_string(),
             responses: BTreeMap::new(),
         }
     }
@@ -102,13 +108,82 @@ impl<C: Clock> DesktopShell<C> {
     }
 
     pub fn hold_shortcut(&mut self) -> CommandOutput {
-        self.coordinator
-            .request_start(StartIntent::Shortcut, self.gate())
+        let output = self
+            .coordinator
+            .request_start(StartIntent::Shortcut, self.gate());
+        self.note_start(output)
     }
 
     pub fn confirm_preview(&mut self) -> CommandOutput {
-        self.coordinator
-            .request_start(StartIntent::DeliberatePreview, self.gate())
+        let output = self
+            .coordinator
+            .request_start(StartIntent::DeliberatePreview, self.gate());
+        self.note_start(output)
+    }
+
+    pub fn move_focus_within_window(&mut self, field: u64) {
+        self.focus_field = field;
+    }
+
+    pub fn accept_insertion(&mut self) -> &'static str {
+        match self.coordinator.recheck_focus(self.snapshot()) {
+            CommandOutput::Discarded => "discarded",
+            CommandOutput::CopyOnly => "TARGET_CHANGED",
+            _ => {
+                self.coordinator.confirm_write();
+                match self.coordinator.session() {
+                    None => "written",
+                    Some(session) if session.write_blocked() => "WRITE_UNKNOWN",
+                    Some(_) => "pending",
+                }
+            }
+        }
+    }
+
+    pub fn copy_explicit(&mut self) -> bool {
+        match self.coordinator.copy_text() {
+            Some(text) => {
+                self.clipboard = text;
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn clipboard(&self) -> &str {
+        &self.clipboard
+    }
+
+    pub fn persisted(&self) -> String {
+        format!(
+            "language={} shortcut={}",
+            self.language,
+            self.shortcuts.binding()
+        )
+    }
+
+    pub fn lock_session(&mut self) {
+        self.coordinator.lock();
+    }
+
+    pub fn expire_review(&mut self) {
+        self.coordinator.expire_review();
+    }
+
+    fn note_start(&mut self, output: CommandOutput) -> CommandOutput {
+        if matches!(output, CommandOutput::Empty) {
+            let snapshot = self.snapshot();
+            self.coordinator.bind_focus(snapshot);
+        }
+        output
+    }
+
+    fn snapshot(&self) -> FocusSnapshot {
+        FocusSnapshot {
+            window: self.focus_window,
+            field: self.focus_field,
+            target: self.probes.target,
+        }
     }
 
     pub fn configure(&mut self, language: &str, shortcut: &str) -> Result<(), ShellConfigError> {

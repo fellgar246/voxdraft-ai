@@ -97,7 +97,7 @@ fn dispatch<C: Clock>(
             "budgetUsd": 10
         })
         .to_string(),
-        "resolve_review" => resolve_review(shell, native),
+        "resolve_review" => resolve_review(shell, native, object),
         _ => error("INVALID_PAYLOAD"),
     }
 }
@@ -121,7 +121,10 @@ fn status<C: Clock>(shell: &DesktopShell<C>) -> String {
         "target": target_name(shell.probes().target),
         "shortcut": shell.shortcut(),
         "language": shell.language(),
-        "message": public_message(shell)
+        "message": public_message(shell),
+        "reviewWarning": shell
+            .coordinator_session()
+            .is_some_and(|session| session.review_warning())
     })
     .to_string()
 }
@@ -218,12 +221,38 @@ fn read_practice<C: Clock>(shell: &DesktopShell<C>, native: WindowRole) -> Strin
     json!({ "v": 1, "original": text }).to_string()
 }
 
-fn resolve_review<C: Clock>(shell: &mut DesktopShell<C>, native: WindowRole) -> String {
+fn resolve_review<C: Clock>(
+    shell: &mut DesktopShell<C>,
+    native: WindowRole,
+    object: &Map<String, Value>,
+) -> String {
     if native != WindowRole::Review {
         return error("PERMISSION_DENIED");
     }
-    shell.coordinator_mut().cancel();
-    json!({ "v": 1, "result": "discarded" }).to_string()
+    let action = object
+        .get("action")
+        .and_then(Value::as_str)
+        .unwrap_or("discard");
+    match action {
+        "accept" => {
+            let result = shell.accept_insertion();
+            if result == "TARGET_CHANGED" || result == "WRITE_UNKNOWN" {
+                return json!({ "v": 1, "code": result, "recovery": "copy" }).to_string();
+            }
+            json!({ "v": 1, "result": result }).to_string()
+        }
+        "copy" => {
+            if shell.copy_explicit() {
+                json!({ "v": 1, "result": "copied" }).to_string()
+            } else {
+                error("PERMISSION_DENIED")
+            }
+        }
+        _ => {
+            shell.coordinator_mut().cancel();
+            json!({ "v": 1, "result": "discarded" }).to_string()
+        }
+    }
 }
 
 fn public_message<C: Clock>(shell: &DesktopShell<C>) -> String {
@@ -392,6 +421,60 @@ mod tests {
         );
         assert!(unpinned.contains("MODEL_UNPINNED"));
         assert!(!unpinned.contains("http"));
+    }
+
+    #[test]
+    fn focus_change_stays_copy_only_until_the_user_copies() {
+        let (mut shell, recogniser) = DesktopShell::test(granted(TargetKind::Eligible));
+        shell.hold_shortcut();
+        shell.coordinator_mut().release();
+        recogniser.publish(SENTINEL);
+        assert!(shell
+            .coordinator_mut()
+            .recv_completion(std::time::Duration::from_secs(2)));
+        shell.move_focus_within_window(9);
+        let blocked = handle_json(
+            &mut shell,
+            WindowRole::Review,
+            r#"{"v":1,"requestId":"accept-1","command":"resolve_review","action":"accept"}"#,
+        );
+        assert!(blocked.contains("TARGET_CHANGED"));
+        assert_eq!(shell.clipboard(), "CLIPBOARD_KEEP");
+        assert!(!shell.persisted().contains(SENTINEL));
+        let copied = handle_json(
+            &mut shell,
+            WindowRole::Review,
+            r#"{"v":1,"requestId":"copy-1","command":"resolve_review","action":"copy"}"#,
+        );
+        assert!(copied.contains("copied"));
+        assert_eq!(shell.clipboard(), SENTINEL);
+        let status = handle_json(
+            &mut shell,
+            WindowRole::Overlay,
+            include_str!("../../../ipc-fixtures/get_status.json"),
+        );
+        assert!(!status.contains(SENTINEL));
+    }
+
+    #[test]
+    fn lock_clears_review_without_changing_the_clipboard() {
+        let (mut shell, recogniser) = DesktopShell::test(granted(TargetKind::Eligible));
+        shell.hold_shortcut();
+        shell.coordinator_mut().release();
+        recogniser.publish(SENTINEL);
+        assert!(shell
+            .coordinator_mut()
+            .recv_completion(std::time::Duration::from_secs(2)));
+        shell.lock_session();
+        assert!(shell.coordinator_session().is_none());
+        assert_eq!(shell.clipboard(), "CLIPBOARD_KEEP");
+        assert!(!shell.persisted().contains(SENTINEL));
+        let status = handle_json(
+            &mut shell,
+            WindowRole::Main,
+            r#"{"v":1,"requestId":"status-lock","command":"get_status"}"#,
+        );
+        assert!(!status.contains(SENTINEL));
     }
 
     #[test]

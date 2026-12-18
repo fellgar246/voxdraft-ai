@@ -3,6 +3,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use crate::clock::Clock;
+use crate::delivery::FocusSnapshot;
 use crate::gate::{StartGate, StartIntent};
 use crate::model::{Generation, Session, SessionId};
 use crate::ports::{CancelToken, CaptureDevice, Inserter, Recogniser, TranscribeContext};
@@ -31,6 +32,8 @@ pub struct Coordinator<C: Clock> {
     completions: Receiver<FinalTranscript>,
     worker: Option<JoinHandle<()>>,
     cancel: CancelToken,
+    copies: Vec<String>,
+    audit: Vec<String>,
 }
 
 impl<C: Clock> Coordinator<C> {
@@ -59,6 +62,8 @@ impl<C: Clock> Coordinator<C> {
             completions: done_rx,
             worker: Some(worker),
             cancel,
+            copies: Vec::new(),
+            audit: Vec::new(),
         }
     }
 
@@ -105,6 +110,53 @@ impl<C: Clock> Coordinator<C> {
 
     pub fn confirm_write(&mut self) -> CommandOutput {
         self.dispatch(DomainEvent::ConfirmWrite)
+    }
+
+    pub fn bind_focus(&mut self, snapshot: FocusSnapshot) -> CommandOutput {
+        let output = self.dispatch(DomainEvent::BindFocus(snapshot));
+        self.audit.push("focus_bound".to_string());
+        output
+    }
+
+    pub fn recheck_focus(&mut self, snapshot: FocusSnapshot) -> CommandOutput {
+        let output = self.dispatch(DomainEvent::RecheckFocus(snapshot));
+        self.audit.push("focus_rechecked".to_string());
+        output
+    }
+
+    pub fn copy_text(&mut self) -> Option<String> {
+        let before = self.copies.len();
+        self.dispatch(DomainEvent::ExplicitCopy);
+        self.copies.get(before).cloned()
+    }
+
+    pub fn lock(&mut self) -> CommandOutput {
+        let output = self.dispatch(DomainEvent::Lock);
+        self.audit.push("locked".to_string());
+        output
+    }
+
+    pub fn expire_review(&mut self) -> CommandOutput {
+        let had_session = self.state.session().is_some();
+        let output = self.dispatch(DomainEvent::ExpireReview);
+        if had_session && self.state.session().is_none() {
+            self.audit.push("expired".to_string());
+        } else if self
+            .state
+            .session()
+            .is_some_and(|session| session.review_warning())
+        {
+            self.audit.push("review_warning".to_string());
+        }
+        output
+    }
+
+    pub fn copies(&self) -> &[String] {
+        &self.copies
+    }
+
+    pub fn audit(&self) -> &[String] {
+        &self.audit
     }
 
     /// Applies one worker completion. Returns false on timeout or disconnect.
@@ -155,6 +207,10 @@ impl<C: Clock> Coordinator<C> {
                     generation,
                 } => self.capture.invalidate(session_id, generation, now_ms),
                 Effect::Dispose { session_id } => self.capture.dispose(session_id, now_ms),
+                Effect::CopyText { text } => {
+                    self.audit.push("explicit_copy".to_string());
+                    self.copies.push(text);
+                }
                 Effect::CommitWrite { claim } => {
                     // The reducer stored `claim` on the session before this call.
                     let outcome = self.inserter.commit(&claim, now_ms);

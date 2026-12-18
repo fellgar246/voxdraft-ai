@@ -7,6 +7,7 @@
 
 mod clock;
 mod coordinator;
+mod delivery;
 mod fakes;
 mod gate;
 mod model;
@@ -15,6 +16,9 @@ mod reducer;
 
 pub use clock::{Clock, FakeClock, SystemClock};
 pub use coordinator::Coordinator;
+pub use delivery::{
+    delivery_after_recheck, Delivery, FocusSnapshot, REVIEW_EXPIRE_MS, REVIEW_WARN_MS,
+};
 pub use fakes::{CaptureEvent, ManualRecogniser, MemoryCapture, MemoryInserter};
 pub use gate::{
     authorise_start, Access, LocalMode, StartBlock, StartGate, StartIntent, TargetKind,

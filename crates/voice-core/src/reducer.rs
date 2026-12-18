@@ -1,5 +1,8 @@
 use std::collections::BTreeMap;
 
+use crate::delivery::{
+    delivery_after_recheck, Delivery, FocusSnapshot, REVIEW_EXPIRE_MS, REVIEW_WARN_MS,
+};
 use crate::gate::{authorise_start, LocalMode, StartBlock, StartGate, StartIntent};
 use crate::model::{Generation, Phase, Revision, Session, SessionId, WriteClaim, PROTOCOL_VERSION};
 
@@ -68,6 +71,11 @@ pub enum DomainEvent {
     Final(FinalTranscript),
     Command(DomainCommand),
     ConfirmWrite,
+    BindFocus(FocusSnapshot),
+    RecheckFocus(FocusSnapshot),
+    ExplicitCopy,
+    Lock,
+    ExpireReview,
     WriteSettled {
         outcome: InsertOutcome,
     },
@@ -97,6 +105,9 @@ pub enum Effect {
     CommitWrite {
         claim: WriteClaim,
     },
+    CopyText {
+        text: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,6 +124,8 @@ pub enum CommandOutput {
     Rejected(RejectCode),
     StartBlocked { reason: StartBlock },
     Review { original: String },
+    CopyOnly,
+    Discarded,
 }
 
 impl CommandOutput {
@@ -123,7 +136,9 @@ impl CommandOutput {
             CommandOutput::Empty
             | CommandOutput::Denied
             | CommandOutput::Rejected(_)
-            | CommandOutput::StartBlocked { .. } => None,
+            | CommandOutput::StartBlocked { .. }
+            | CommandOutput::CopyOnly
+            | CommandOutput::Discarded => None,
         }
     }
 }
@@ -176,6 +191,11 @@ pub fn reduce(state: &CoreState, event: &DomainEvent, now_ms: u64) -> Outcome {
         DomainEvent::Final(transcript) => accept_final(state, transcript, now_ms),
         DomainEvent::Command(command) => command_result(state, command),
         DomainEvent::ConfirmWrite => confirm_write(state, now_ms),
+        DomainEvent::BindFocus(snapshot) => bind_focus(state, *snapshot, now_ms),
+        DomainEvent::RecheckFocus(snapshot) => recheck_focus(state, *snapshot, now_ms),
+        DomainEvent::ExplicitCopy => explicit_copy(state),
+        DomainEvent::Lock => lock_session(state),
+        DomainEvent::ExpireReview => expire_review(state, now_ms),
         DomainEvent::WriteSettled { outcome } => settle_write(state, *outcome, now_ms),
     }
 }
@@ -341,7 +361,7 @@ fn confirm_write(state: &CoreState, now_ms: u64) -> Outcome {
     let Some(session) = &state.session else {
         return unchanged(state);
     };
-    if session.write_blocked || session.phase == Phase::Committing {
+    if session.write_blocked || session.copy_only || session.phase == Phase::Committing {
         return unchanged(state);
     }
     if session.phase != Phase::Reviewing || session.accepted_final.is_none() {
@@ -400,6 +420,141 @@ fn settle_write(state: &CoreState, outcome: InsertOutcome, now_ms: u64) -> Outco
             }
         }
     }
+}
+
+fn bind_focus(state: &CoreState, snapshot: FocusSnapshot, now_ms: u64) -> Outcome {
+    let Some(session) = &state.session else {
+        return unchanged(state);
+    };
+    if !session.phase.is_pre_commit() {
+        return unchanged(state);
+    }
+    let mut session = session.clone();
+    session.copy_only = delivery_after_recheck(snapshot, snapshot) != Delivery::Insert;
+    session.focus = Some(snapshot);
+    session.updated_ms = now_ms;
+    Outcome {
+        state: CoreState {
+            session: Some(session),
+            results: state.results.clone(),
+        },
+        effects: Vec::new(),
+        output: CommandOutput::Empty,
+    }
+}
+
+fn recheck_focus(state: &CoreState, current: FocusSnapshot, now_ms: u64) -> Outcome {
+    let Some(session) = &state.session else {
+        return unchanged(state);
+    };
+    let Some(origin) = session.focus else {
+        let mut session = session.clone();
+        session.copy_only = true;
+        session.updated_ms = now_ms;
+        return Outcome {
+            state: CoreState {
+                session: Some(session),
+                results: state.results.clone(),
+            },
+            effects: Vec::new(),
+            output: CommandOutput::CopyOnly,
+        };
+    };
+    match delivery_after_recheck(origin, current) {
+        Delivery::Insert => {
+            let mut session = session.clone();
+            session.copy_only = false;
+            session.updated_ms = now_ms;
+            Outcome {
+                state: CoreState {
+                    session: Some(session),
+                    results: state.results.clone(),
+                },
+                effects: Vec::new(),
+                output: CommandOutput::Empty,
+            }
+        }
+        Delivery::CopyOnly => {
+            let mut session = session.clone();
+            session.copy_only = true;
+            session.updated_ms = now_ms;
+            Outcome {
+                state: CoreState {
+                    session: Some(session),
+                    results: state.results.clone(),
+                },
+                effects: Vec::new(),
+                output: CommandOutput::CopyOnly,
+            }
+        }
+        Delivery::Discard => {
+            let cleared = cancel(state);
+            Outcome {
+                state: cleared.state,
+                effects: cleared.effects,
+                output: CommandOutput::Discarded,
+            }
+        }
+    }
+}
+
+fn explicit_copy(state: &CoreState) -> Outcome {
+    let Some(session) = &state.session else {
+        return unchanged(state);
+    };
+    if session.phase != Phase::Reviewing {
+        return unchanged(state);
+    }
+    let Some(text) = session.accepted_final.clone() else {
+        return unchanged(state);
+    };
+    if text.is_empty() {
+        return unchanged(state);
+    }
+    Outcome {
+        state: state.clone(),
+        effects: vec![Effect::CopyText { text }],
+        output: CommandOutput::Empty,
+    }
+}
+
+fn lock_session(state: &CoreState) -> Outcome {
+    let Some(session) = &state.session else {
+        return unchanged(state);
+    };
+    Outcome {
+        state: CoreState::new(),
+        effects: vec![Effect::Dispose {
+            session_id: session.id,
+        }],
+        output: CommandOutput::Empty,
+    }
+}
+
+fn expire_review(state: &CoreState, now_ms: u64) -> Outcome {
+    let Some(session) = &state.session else {
+        return unchanged(state);
+    };
+    if session.phase != Phase::Reviewing {
+        return unchanged(state);
+    }
+    let idle = now_ms.saturating_sub(session.updated_ms);
+    if idle >= REVIEW_EXPIRE_MS {
+        return lock_session(state);
+    }
+    if idle >= REVIEW_WARN_MS && !session.review_warning {
+        let mut session = session.clone();
+        session.review_warning = true;
+        return Outcome {
+            state: CoreState {
+                session: Some(session),
+                results: state.results.clone(),
+            },
+            effects: Vec::new(),
+            output: CommandOutput::Empty,
+        };
+    }
+    unchanged(state)
 }
 
 fn command_result(state: &CoreState, command: &DomainCommand) -> Outcome {

@@ -30,6 +30,7 @@ interface AppProps {
 export function App({ client, view = "main", initialStatus }: AppProps) {
   const [status, setStatus] = useState<PublicStatus | null>(initialStatus ?? null);
   const [destination, setDestination] = useState<DestinationId>("home");
+  const reducedMotion = useReducedMotion();
 
   useEffect(() => {
     if (initialStatus || view === "review") {
@@ -56,7 +57,7 @@ export function App({ client, view = "main", initialStatus }: AppProps) {
   }
 
   return (
-    <main className="shell">
+    <main className={reducedMotion ? "shell reduce-motion" : "shell"}>
       <aside>
         <div className="brand">
           <span className="mark" aria-hidden="true">
@@ -291,6 +292,18 @@ function Models({ client }: { client: DesktopClient }) {
   );
 }
 
+function useReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(false);
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") {
+      return;
+    }
+    const query = window.matchMedia("(prefers-reduced-motion: reduce)");
+    setReduced(query.matches);
+  }, []);
+  return reduced;
+}
+
 function canPreview(status: PublicStatus): boolean {
   if (status.microphone === "denied") {
     return false;
@@ -381,6 +394,17 @@ function Review({ client }: { client: DesktopClient }) {
     <section className="review">
       <h1>Review your text</h1>
       <p role="status">{note}</p>
+      <div className="row">
+        <button type="button" className="primary" onClick={() => void client.resolveReview({ action: "accept" })}>
+          Accept
+        </button>
+        <button type="button" onClick={() => void client.resolveReview({ action: "copy" })}>
+          Copy
+        </button>
+        <button type="button" onClick={() => void client.resolveReview({ action: "discard" })}>
+          Discard
+        </button>
+      </div>
       <label>
         Original
         <textarea readOnly value={original} />

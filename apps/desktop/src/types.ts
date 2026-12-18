@@ -22,12 +22,14 @@ export interface PublicStatus {
   shortcut: string;
   language: string;
   message: string;
+  reviewWarning?: boolean;
 }
 
 export interface CommandResult {
   code?: string;
   message?: string;
   original?: string;
+  result?: string;
 }
 
 export interface DesktopClient {
@@ -38,6 +40,7 @@ export interface DesktopClient {
   readReview(): Promise<CommandResult>;
   readPractice(): Promise<CommandResult>;
   installModel(input: { model: "base" | "small"; confirmed: boolean }): Promise<CommandResult>;
+  resolveReview(input: { action: "accept" | "copy" | "discard" }): Promise<CommandResult>;
 }
 
 export const destinations = [

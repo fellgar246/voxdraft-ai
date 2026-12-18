@@ -37,6 +37,7 @@ function client(overrides: Partial<DesktopClient> = {}): DesktopClient {
       code: "MODEL_UNPINNED",
       message: "No pinned model file is on this Mac. Nothing was downloaded.",
     })),
+    resolveReview: vi.fn(async () => ({ result: "discarded" })),
     ...overrides,
   };
 }
@@ -163,6 +164,23 @@ describe("desktop shell", () => {
     fireEvent.click(install);
     expect(await screen.findByText(/Nothing was downloaded/i)).toBeTruthy();
     expect(desktop.installModel).toHaveBeenCalledWith({ model: "base", confirmed: true });
+  });
+
+  it("keeps accept off the Enter key and marks reduced motion", () => {
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query.includes("reduced-motion"),
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    })) as unknown as typeof window.matchMedia;
+    const desktop = client();
+    const { unmount } = render(<App client={desktop} initialStatus={status()} />);
+    expect(document.querySelector(".reduce-motion")).toBeTruthy();
+    unmount();
+    render(<App client={desktop} view="review" />);
+    fireEvent.keyDown(window, { key: "Enter" });
+    expect(desktop.resolveReview).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    expect(desktop.resolveReview).toHaveBeenCalledWith({ action: "copy" });
   });
 
   it("cancels when Escape is pressed", () => {

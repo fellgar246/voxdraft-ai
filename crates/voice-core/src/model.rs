@@ -109,6 +109,9 @@ pub struct Session {
     pub(crate) write_blocked: bool,
     pub(crate) capture_open: bool,
     pub(crate) local_only: bool,
+    pub(crate) focus: Option<crate::delivery::FocusSnapshot>,
+    pub(crate) copy_only: bool,
+    pub(crate) review_warning: bool,
 }
 
 impl Session {
@@ -124,6 +127,9 @@ impl Session {
             write_blocked: false,
             capture_open: true,
             local_only,
+            focus: None,
+            copy_only: false,
+            review_warning: false,
         }
     }
 
@@ -161,5 +167,13 @@ impl Session {
 
     pub fn local_only(&self) -> bool {
         self.local_only
+    }
+
+    pub fn copy_only(&self) -> bool {
+        self.copy_only
+    }
+
+    pub fn review_warning(&self) -> bool {
+        self.review_warning
     }
 }
