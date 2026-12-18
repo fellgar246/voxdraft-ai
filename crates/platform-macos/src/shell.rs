@@ -10,12 +10,14 @@ use writing_engine::{
 #[cfg(test)]
 use voice_core::{Access, TargetKind};
 use voice_core::{
-    CaptureEvent, Clock, CommandKind, CommandOutput, Coordinator, DomainCommand, FakeClock,
-    FocusSnapshot, ManualRecogniser, MemoryCapture, MemoryInserter, Recogniser, StartBlock,
-    StartGate, StartIntent, SystemClock, WindowRole, PROTOCOL_VERSION,
+    CaptureDevice, CaptureEvent, Clock, CommandKind, CommandOutput, Coordinator, DomainCommand,
+    FakeClock, FocusSnapshot, Inserter, ManualRecogniser, MemoryCapture, MemoryInserter,
+    Recogniser, StartBlock, StartGate, StartIntent, SystemClock, WindowRole, PROTOCOL_VERSION,
 };
 
-use crate::probes::{FailClosedProbes, Probes};
+use crate::device::{DeviceCapture, InsertJob, NativeInserter};
+use crate::native::{self, FocusIds};
+use crate::probes::{live_snapshot, prompt_from_access, Probes, PromptState};
 use crate::shortcut::{configure_shortcut, ShortcutBook, ShortcutError};
 
 pub struct LocalPreview {
@@ -44,11 +46,19 @@ struct LocalStore {
     ledger: Option<Ledger>,
 }
 
-/// Desktop coordinator with fail-closed probes and a shortcut book.
+enum CapturePort {
+    Memory(MemoryCapture),
+    Device(DeviceCapture),
+}
+
+/// Desktop coordinator with permission probes and a shortcut book.
 pub struct DesktopShell<C: Clock> {
     coordinator: Coordinator<C>,
-    capture: MemoryCapture,
+    capture: CapturePort,
     probes: Probes,
+    microphone_prompt: PromptState,
+    accessibility_prompt: PromptState,
+    live: bool,
     shortcuts: ShortcutBook,
     language: String,
     focus_window: u64,
@@ -59,26 +69,42 @@ pub struct DesktopShell<C: Clock> {
     writing_mode: Mode,
     switches: ModeSwitches,
     model_ready: bool,
+    insert_job: InsertJob,
+    prompt_count: u32,
 }
 
 pub struct IdleRecogniser;
 
 impl Recogniser for IdleRecogniser {
     fn transcribe(&mut self, _ctx: &voice_core::TranscribeContext) -> Option<String> {
-        None
+        // No verified model is loaded. An empty final closes the session without a transcript.
+        Some(String::new())
     }
 }
 
 impl DesktopShell<SystemClock> {
     /// `data_dir` is chosen by the host. A missing directory leaves stores closed.
     pub fn production(data_dir: Option<&Path>) -> Self {
-        Self::assemble(
+        let (probes, microphone_prompt, accessibility_prompt, ids) = live_snapshot();
+        let capture = DeviceCapture::production();
+        capture.set_granted(probes.microphone == voice_core::Access::Granted);
+        let insert_job = InsertJob::production();
+        let mut shell = Self::assemble(
             SystemClock,
-            FailClosedProbes::snapshot(),
+            probes,
             Box::new(IdleRecogniser),
-            MemoryCapture::new(),
+            CapturePort::Device(capture.clone()),
+            Box::new(capture),
+            Box::new(NativeInserter::new(insert_job.clone())),
             data_dir,
-        )
+            true,
+            insert_job,
+        );
+        shell.microphone_prompt = microphone_prompt;
+        shell.accessibility_prompt = accessibility_prompt;
+        shell.focus_window = ids.window;
+        shell.focus_field = ids.field;
+        shell
     }
 }
 
@@ -95,31 +121,38 @@ impl DesktopShell<FakeClock> {
             FakeClock::new(1_000),
             probes,
             Box::new(recogniser.clone()),
-            capture,
+            CapturePort::Memory(capture.clone()),
+            Box::new(capture),
+            Box::new(MemoryInserter::default()),
             Some(data_dir),
+            false,
+            InsertJob::default(),
         );
         (shell, recogniser)
     }
 }
 
 impl<C: Clock> DesktopShell<C> {
+    #[allow(clippy::too_many_arguments)]
     fn assemble(
         clock: C,
         probes: Probes,
         recogniser: Box<dyn Recogniser>,
-        capture: MemoryCapture,
+        capture_port: CapturePort,
+        capture: Box<dyn CaptureDevice>,
+        inserter: Box<dyn Inserter>,
         data_dir: Option<&Path>,
+        live: bool,
+        insert_job: InsertJob,
     ) -> Self {
-        let coordinator = Coordinator::start(
-            clock,
-            Box::new(capture.clone()),
-            Box::new(MemoryInserter::default()),
-            recogniser,
-        );
+        let coordinator = Coordinator::start(clock, capture, inserter, recogniser);
         Self {
             coordinator,
-            capture,
+            capture: capture_port,
             probes,
+            microphone_prompt: prompt_from_access(probes.microphone),
+            accessibility_prompt: prompt_from_access(probes.accessibility),
+            live,
             shortcuts: ShortcutBook::default(),
             language: "es".to_string(),
             focus_window: 1,
@@ -130,19 +163,74 @@ impl<C: Clock> DesktopShell<C> {
             writing_mode: Mode::Raw,
             switches: ModeSwitches::default(),
             model_ready: false,
+            insert_job,
+            prompt_count: 0,
         }
     }
 
     pub fn set_probes(&mut self, probes: Probes) {
         self.probes = probes;
+        self.microphone_prompt = prompt_from_access(probes.microphone);
+        self.accessibility_prompt = prompt_from_access(probes.accessibility);
+        if let CapturePort::Device(capture) = &self.capture {
+            capture.set_granted(probes.microphone == voice_core::Access::Granted);
+        }
+    }
+
+    pub fn refresh(&mut self) {
+        if !self.live {
+            return;
+        }
+        let (probes, microphone_prompt, accessibility_prompt, ids) = live_snapshot();
+        self.probes = probes;
+        self.microphone_prompt = microphone_prompt;
+        self.accessibility_prompt = accessibility_prompt;
+        self.focus_window = ids.window;
+        self.focus_field = ids.field;
+        if let CapturePort::Device(capture) = &self.capture {
+            capture.set_granted(probes.microphone == voice_core::Access::Granted);
+        }
     }
 
     pub fn opens(&self) -> usize {
-        self.capture
-            .events()
-            .iter()
-            .filter(|event| matches!(event, CaptureEvent::Open { .. }))
-            .count()
+        match &self.capture {
+            CapturePort::Memory(capture) => capture
+                .events()
+                .iter()
+                .filter(|event| matches!(event, CaptureEvent::Open { .. }))
+                .count(),
+            CapturePort::Device(capture) => capture.opens(),
+        }
+    }
+
+    pub fn microphone_prompt(&self) -> PromptState {
+        self.microphone_prompt
+    }
+
+    pub fn accessibility_prompt(&self) -> PromptState {
+        self.accessibility_prompt
+    }
+
+    pub fn prompt_count(&self) -> u32 {
+        self.prompt_count
+    }
+
+    pub fn request_microphone(&mut self) -> PromptState {
+        if self.live && self.microphone_prompt == PromptState::Undetermined {
+            self.prompt_count = self.prompt_count.saturating_add(1);
+            self.microphone_prompt = native::request_microphone();
+            self.refresh();
+        }
+        self.microphone_prompt
+    }
+
+    pub fn request_accessibility(&mut self) -> PromptState {
+        if self.live && self.accessibility_prompt != PromptState::Granted {
+            self.prompt_count = self.prompt_count.saturating_add(1);
+            self.accessibility_prompt = native::request_accessibility();
+            self.refresh();
+        }
+        self.accessibility_prompt
     }
 
     pub fn shortcut(&self) -> &str {
@@ -158,6 +246,7 @@ impl<C: Clock> DesktopShell<C> {
     }
 
     pub fn hold_shortcut(&mut self) -> CommandOutput {
+        self.refresh();
         let output = self
             .coordinator
             .request_start(StartIntent::Shortcut, self.gate());
@@ -165,10 +254,15 @@ impl<C: Clock> DesktopShell<C> {
     }
 
     pub fn confirm_preview(&mut self) -> CommandOutput {
+        self.refresh();
         let output = self
             .coordinator
             .request_start(StartIntent::DeliberatePreview, self.gate());
         self.note_start(output)
+    }
+
+    pub fn release_shortcut(&mut self) -> CommandOutput {
+        self.coordinator.release()
     }
 
     pub fn move_focus_within_window(&mut self, field: u64) {
@@ -176,10 +270,19 @@ impl<C: Clock> DesktopShell<C> {
     }
 
     pub fn accept_insertion(&mut self) -> &'static str {
+        self.refresh();
         match self.coordinator.recheck_focus(self.snapshot()) {
             CommandOutput::Discarded => "discarded",
             CommandOutput::CopyOnly => "TARGET_CHANGED",
             _ => {
+                if let Some(text) = self
+                    .coordinator
+                    .session()
+                    .and_then(|session| session.accepted_final())
+                    .map(str::to_string)
+                {
+                    self.insert_job.prepare(text, self.focus_ids());
+                }
                 self.coordinator.confirm_write();
                 match self.coordinator.session() {
                     None => "written",
@@ -193,6 +296,9 @@ impl<C: Clock> DesktopShell<C> {
     pub fn copy_explicit(&mut self) -> bool {
         match self.coordinator.copy_text() {
             Some(text) => {
+                if self.live && !native::write_pasteboard(&text) {
+                    return false;
+                }
                 self.clipboard = text;
                 true
             }
@@ -224,6 +330,11 @@ impl<C: Clock> DesktopShell<C> {
         if matches!(output, CommandOutput::Empty) {
             let snapshot = self.snapshot();
             self.coordinator.bind_focus(snapshot);
+            if let CapturePort::Device(capture) = &self.capture {
+                if capture.failed() {
+                    self.coordinator.cancel();
+                }
+            }
         }
         output
     }
@@ -233,6 +344,13 @@ impl<C: Clock> DesktopShell<C> {
             window: self.focus_window,
             field: self.focus_field,
             target: self.probes.target,
+        }
+    }
+
+    fn focus_ids(&self) -> FocusIds {
+        FocusIds {
+            window: self.focus_window,
+            field: self.focus_field,
         }
     }
 

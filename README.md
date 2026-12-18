@@ -9,7 +9,7 @@ VoxDraft is a local dictation application. macOS is the first platform. The sess
 - `crates/speech-engine` — pinned local model install and the recogniser adapter
 - `crates/cloud-policy` — consent revisions and the local spend ledger
 - `crates/writing-engine` — local cleanup and review of one candidate
-- `crates/platform-macos` — permission, shortcut, and IPC ports
+- `crates/platform-macos` — permission, shortcut, focus, and IPC ports
 - `apps/desktop` — React shell and Tauri host. Local writing, the dictionary, and spend figures come from Rust.
 - `ci` — diff classification for selective continuous integration
 - `.github/workflows/ci.yml` — one aggregate check over the selected lanes

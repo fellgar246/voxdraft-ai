@@ -1,15 +1,20 @@
-//! macOS shell ports. Native probes fail closed. Policy and IPC are pure and
-//! run in CI without a desktop session.
+//! macOS shell ports. Policy and IPC stay testable without a desktop session.
+//! Native calls live in `native` and fail closed when the OS read fails.
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
+mod classify;
+mod device;
 mod ipc;
+mod native;
 mod probes;
 mod shell;
 mod shortcut;
 
+pub use classify::{classify_target, FieldFacts};
 pub use ipc::{handle_json, window_role};
-pub use probes::{FailClosedProbes, Probes};
+pub use native::{listen_hotkey, HotKeyEvent};
+pub use probes::{live_snapshot, FailClosedProbes, Probes, PromptState};
 pub use shell::DesktopShell;
 pub use shortcut::{configure_shortcut, ShortcutBook, ShortcutError};
 pub use voice_core::{Access, TargetKind};

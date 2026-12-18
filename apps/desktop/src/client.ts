@@ -129,6 +129,8 @@ function closedStatus(): PublicStatus {
     localOnly: true,
     microphone: "denied",
     accessibility: "denied",
+    microphonePrompt: "denied",
+    accessibilityPrompt: "denied",
     target: "unknown",
     shortcut: "alt+space",
     language: "es",
@@ -169,6 +171,12 @@ export function createClosedClient(): DesktopClient {
     },
     async startLocalPreview() {
       return { code: "MICROPHONE_DENIED", message: current.message };
+    },
+    async requestMicrophone() {
+      return { code: "MICROPHONE_DENIED", message: current.message };
+    },
+    async requestAccessibility() {
+      return { code: "ACCESSIBILITY_DENIED", message: "Accessibility access is off." };
     },
     async cancel() {
       current = { ...current, state: "idle" };
@@ -262,6 +270,22 @@ export function createTauriClient(): DesktopClient {
         v: 1,
         requestId: requestId(),
         command: "start_local_preview",
+        confirmed: true,
+      }) as Promise<CommandResult>;
+    },
+    async requestMicrophone() {
+      return dispatch({
+        v: 1,
+        requestId: requestId(),
+        command: "request_microphone",
+        confirmed: true,
+      }) as Promise<CommandResult>;
+    },
+    async requestAccessibility() {
+      return dispatch({
+        v: 1,
+        requestId: requestId(),
+        command: "request_accessibility",
         confirmed: true,
       }) as Promise<CommandResult>;
     },

@@ -1,8 +1,35 @@
 use voice_core::{Access, TargetKind};
 
+use crate::classify::{classify_target, FieldFacts};
+use crate::native;
+
+/// Permission prompt state shown to the user. Recording uses `Access`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PromptState {
+    Granted,
+    Denied,
+    Undetermined,
+}
+
+impl PromptState {
+    pub fn access(self) -> Access {
+        match self {
+            Self::Granted => Access::Granted,
+            Self::Denied | Self::Undetermined => Access::Denied,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Granted => "granted",
+            Self::Denied => "denied",
+            Self::Undetermined => "undetermined",
+        }
+    }
+}
+
 /// Latest permission and target facts. The desktop shell reads these before
-/// every start. The macOS build keeps the fail-closed values until a physical
-/// permission check is wired.
+/// every start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Probes {
     pub microphone: Access,
@@ -25,5 +52,48 @@ pub struct FailClosedProbes;
 impl FailClosedProbes {
     pub fn snapshot() -> Probes {
         Probes::fail_closed()
+    }
+}
+
+/// Live snapshot used by the production shell. A failed native read stays closed.
+pub fn live_snapshot() -> (Probes, PromptState, PromptState, crate::native::FocusIds) {
+    let microphone = native::microphone_prompt();
+    let accessibility = native::accessibility_prompt();
+    let inspected = native::inspect_focus(accessibility == PromptState::Granted);
+    let facts = FieldFacts {
+        accessibility_trusted: accessibility == PromptState::Granted,
+        bundle_id: inspected.bundle_id.clone(),
+        role: inspected.role.clone(),
+        subrole: inspected.subrole.clone(),
+        selected_len: inspected.selected_len,
+        editable: inspected.editable,
+    };
+    let probes = Probes {
+        microphone: microphone.access(),
+        accessibility: accessibility.access(),
+        target: classify_target(&facts),
+    };
+    (probes, microphone, accessibility, inspected.ids)
+}
+
+pub fn prompt_from_access(access: Access) -> PromptState {
+    match access {
+        Access::Granted => PromptState::Granted,
+        Access::Denied => PromptState::Denied,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn live_snapshot_does_not_prompt_or_invent_ready_access() {
+        let (probes, microphone, accessibility, _) = live_snapshot();
+        assert_eq!(probes.microphone, microphone.access());
+        assert_eq!(probes.accessibility, accessibility.access());
+        if microphone != PromptState::Granted {
+            assert_eq!(probes.microphone, Access::Denied);
+        }
     }
 }

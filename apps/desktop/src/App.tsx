@@ -162,6 +162,7 @@ function HomeScreen({
       <h1>{readiness.title}</h1>
       <p>Hold {status.shortcut || "the shortcut"} to speak. Release to finish.</p>
       <p role="status">{status.message}</p>
+      <PermissionRows status={status} client={client} onStatus={onStatus} />
       {status.state === "recording" || status.state === "decoding" ? (
         <RecorderCapsule status={status} />
       ) : null}
@@ -649,6 +650,53 @@ function useReducedMotion(): boolean {
   return reduced;
 }
 
+function PermissionRows({
+  status,
+  client,
+  onStatus,
+}: {
+  status: PublicStatus;
+  client: DesktopClient;
+  onStatus: (status: PublicStatus) => void;
+}) {
+  const microphone = status.microphonePrompt ?? status.microphone;
+  const accessibility = status.accessibilityPrompt ?? status.accessibility;
+  return (
+    <div className="card">
+      <p>
+        Microphone access:{" "}
+        {microphone === "granted"
+          ? "allowed"
+          : microphone === "undetermined"
+            ? "not requested"
+            : "off"}
+      </p>
+      {microphone !== "granted" ? (
+        <button
+          type="button"
+          onClick={() => {
+            void client.requestMicrophone().then(() => client.getStatus().then(onStatus));
+          }}
+        >
+          Allow microphone
+        </button>
+      ) : null}
+      <p>Accessibility access: {accessibility === "granted" ? "allowed" : "off"}</p>
+      {accessibility !== "granted" ? (
+        <button
+          type="button"
+          onClick={() => {
+            void client.requestAccessibility().then(() => client.getStatus().then(onStatus));
+          }}
+        >
+          Allow accessibility
+        </button>
+      ) : null}
+      <p>Accessibility is used only to inspect the destination and insert text. Preview stays available without it.</p>
+    </div>
+  );
+}
+
 function canPreview(status: PublicStatus): boolean {
   if (status.microphone === "denied") {
     return false;
@@ -697,6 +745,7 @@ function Dictation({
           </select>
         </label>
         <p>Microphone: {status.microphone === "granted" ? "allowed" : "off"}</p>
+        <PermissionRows status={status} client={client} onStatus={onStatus} />
         {notice ? <p className="warning">{notice}</p> : null}
         <button type="submit" className="primary">
           Save shortcut

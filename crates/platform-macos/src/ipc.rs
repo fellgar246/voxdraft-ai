@@ -65,6 +65,7 @@ pub fn handle_json<C: Clock>(
     let Some(command) = object.get("command").and_then(Value::as_str) else {
         return shell.remember(request_id, error("INVALID_PAYLOAD"));
     };
+    shell.refresh();
     let response = dispatch(shell, native, object, command);
     shell.remember(request_id, response)
 }
@@ -106,6 +107,12 @@ fn dispatch<C: Clock>(
         }
         "set_writing_mode" => set_writing_mode(shell, native, object),
         "set_writing_switch" => set_writing_switch(shell, native, object),
+        "request_microphone" => {
+            request_permission(shell, native, object, PermissionKind::Microphone)
+        }
+        "request_accessibility" => {
+            request_permission(shell, native, object, PermissionKind::Accessibility)
+        }
         _ => error("INVALID_PAYLOAD"),
     }
 }
@@ -126,6 +133,8 @@ fn status<C: Clock>(shell: &DesktopShell<C>) -> String {
         "localOnly": local_only,
         "microphone": access_name(shell.probes().microphone),
         "accessibility": access_name(shell.probes().accessibility),
+        "microphonePrompt": shell.microphone_prompt().as_str(),
+        "accessibilityPrompt": shell.accessibility_prompt().as_str(),
         "target": target_name(shell.probes().target),
         "shortcut": shell.shortcut(),
         "language": shell.language(),
@@ -275,6 +284,9 @@ fn public_message<C: Clock>(shell: &DesktopShell<C>) -> String {
     use voice_core::{Access, TargetKind};
     let probes = shell.probes();
     if probes.microphone == Access::Denied {
+        if shell.microphone_prompt() == crate::probes::PromptState::Undetermined {
+            return "Microphone access has not been requested. Recording stays closed.".to_string();
+        }
         return "Microphone access is off. Recording stays closed.".to_string();
     }
     match probes.target {
@@ -288,6 +300,34 @@ fn public_message<C: Clock>(shell: &DesktopShell<C>) -> String {
         }
         TargetKind::Eligible => "Hold the shortcut to dictate on this Mac.".to_string(),
     }
+}
+
+enum PermissionKind {
+    Microphone,
+    Accessibility,
+}
+
+fn request_permission<C: Clock>(
+    shell: &mut DesktopShell<C>,
+    native: WindowRole,
+    object: &Map<String, Value>,
+    kind: PermissionKind,
+) -> String {
+    if native != WindowRole::Main && native != WindowRole::Settings {
+        return error("PERMISSION_DENIED");
+    }
+    if object.get("confirmed").and_then(Value::as_bool) != Some(true) {
+        return error("CONSENT_REQUIRED");
+    }
+    match kind {
+        PermissionKind::Microphone => {
+            shell.request_microphone();
+        }
+        PermissionKind::Accessibility => {
+            shell.request_accessibility();
+        }
+    }
+    status(shell)
 }
 
 fn error(code: &str) -> String {
@@ -763,6 +803,43 @@ mod tests {
         );
         assert!(response.contains("SECURE_FIELD"));
         assert_eq!(shell.opens(), 0);
+    }
+
+    #[test]
+    fn permission_requests_stay_on_the_main_window() {
+        let (mut shell, _) = DesktopShell::test(crate::probes::Probes::fail_closed());
+        let overlay = handle_json(
+            &mut shell,
+            WindowRole::Overlay,
+            r#"{"v":1,"requestId":"mic-overlay","command":"request_microphone","confirmed":true}"#,
+        );
+        assert!(overlay.contains("PERMISSION_DENIED"));
+        let review = handle_json(
+            &mut shell,
+            WindowRole::Review,
+            r#"{"v":1,"requestId":"ax-review","command":"request_accessibility","confirmed":true}"#,
+        );
+        assert!(review.contains("PERMISSION_DENIED"));
+        let missing = handle_json(
+            &mut shell,
+            WindowRole::Main,
+            r#"{"v":1,"requestId":"mic-missing","command":"request_microphone"}"#,
+        );
+        assert!(missing.contains("CONSENT_REQUIRED"));
+        let first = handle_json(
+            &mut shell,
+            WindowRole::Main,
+            r#"{"v":1,"requestId":"mic-1","command":"request_microphone","confirmed":true}"#,
+        );
+        let again = handle_json(
+            &mut shell,
+            WindowRole::Main,
+            r#"{"v":1,"requestId":"mic-1","command":"request_microphone","confirmed":true}"#,
+        );
+        assert_eq!(first, again);
+        assert!(first.contains("\"microphone\":\"denied\""));
+        assert_eq!(shell.opens(), 0);
+        assert_eq!(shell.prompt_count(), 0);
     }
 
     fn store_dir(label: &str) -> std::path::PathBuf {

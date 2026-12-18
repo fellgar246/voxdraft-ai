@@ -20,6 +20,17 @@ describe("ipc fixtures", () => {
     }
   });
 
+  it("accepts a confirmed microphone request", () => {
+    expect(
+      parseCommand({
+        v: 1,
+        requestId: "r",
+        command: "request_microphone",
+        confirmed: true,
+      }),
+    ).toEqual({ ok: true, command: "request_microphone" });
+  });
+
   it("accepts a writing preview and rejects a renderer-supplied path", () => {
     expect(
       parseCommand({

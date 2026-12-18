@@ -54,6 +54,8 @@ function client(overrides: Partial<DesktopClient> = {}): DesktopClient {
     getStatus: vi.fn(async () => status()),
     configure: vi.fn(async () => ({})),
     startLocalPreview: vi.fn(async () => ({})),
+    requestMicrophone: vi.fn(async () => ({})),
+    requestAccessibility: vi.fn(async () => ({})),
     cancel: vi.fn(async () => ({})),
     readReview: vi.fn(async () => ({ original: SENTINEL })),
     readPractice: vi.fn(async () => ({ original: "" })),
@@ -159,6 +161,28 @@ describe("desktop shell", () => {
     expect(desktop.startLocalPreview).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Start local preview" }));
     expect(desktop.startLocalPreview).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers a microphone request while access is still undetermined", () => {
+    const desktop = client();
+    render(
+      <App
+        client={desktop}
+        initialStatus={status({
+          microphone: "denied",
+          microphonePrompt: "undetermined",
+          message: "Microphone access has not been requested. Recording stays closed.",
+        })}
+      />,
+    );
+    expect(screen.getByText(/not requested/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Start local preview" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Allow microphone" }));
+    expect(desktop.requestMicrophone).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("heading", { name: "Ready to dictate" })).toBeNull();
   });
 
   it("explains accessibility denial and still offers local preview", () => {

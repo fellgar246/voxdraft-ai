@@ -4,6 +4,8 @@ export type Phase = "idle" | "recording" | "decoding" | "reviewing" | "committin
 
 export type AccessState = "granted" | "denied";
 
+export type PromptState = "granted" | "denied" | "undetermined";
+
 export type TargetState =
   | "eligible"
   | "unknown"
@@ -20,6 +22,8 @@ export interface PublicStatus {
   localOnly: boolean;
   microphone: AccessState;
   accessibility: AccessState;
+  microphonePrompt?: PromptState;
+  accessibilityPrompt?: PromptState;
   target: TargetState;
   shortcut: string;
   language: string;
@@ -46,6 +50,8 @@ export interface DesktopClient {
   getStatus(): Promise<PublicStatus>;
   configure(input: { language: string; shortcut: string }): Promise<CommandResult>;
   startLocalPreview(): Promise<CommandResult>;
+  requestMicrophone(): Promise<CommandResult>;
+  requestAccessibility(): Promise<CommandResult>;
   cancel(): Promise<CommandResult>;
   readReview(): Promise<CommandResult>;
   readPractice(): Promise<CommandResult>;
