@@ -1,8 +1,9 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use writing_engine::{
-    adds_commitment, held_out_plan, preview_mode, review_candidate, run_frozen, CleanSession,
-    Dictionary, Flag, Mode, ModeSwitches, ProviderReply, Rewriter, MODE_INSTRUCTIONS,
+    adds_commitment, apply_dictionary, held_out_plan, preview_mode, review_candidate, run_frozen,
+    CleanSession, Dictionary, DictionaryError, Flag, Mode, ModeSwitches, ProviderReply, Rewriter,
+    MODE_INSTRUCTIONS,
 };
 
 struct Scripted {
@@ -140,6 +141,39 @@ fn frozen_regressions_do_not_count_as_acceptance() {
         assert!(!plan.counts_as_acceptance);
         assert!(!plan.wider_use_enabled);
     }
+}
+
+#[test]
+fn a_rejected_phrase_is_not_stored_and_a_bad_file_stays_closed() {
+    let mut dictionary = Dictionary::default();
+    assert_eq!(
+        dictionary.add("fast\tapi", "FastAPI"),
+        Err(DictionaryError::Rejected)
+    );
+    assert_eq!(
+        dictionary.add("   ", "FastAPI"),
+        Err(DictionaryError::Empty)
+    );
+    assert!(dictionary.entries().is_empty());
+
+    let tick = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let missing = std::env::temp_dir().join(format!("voxdraft-dictionary-missing-{tick}.txt"));
+    let _ = std::fs::remove_file(&missing);
+    assert!(Dictionary::open(&missing).unwrap().entries().is_empty());
+
+    let broken = std::env::temp_dir().join(format!("voxdraft-dictionary-broken-{tick}.txt"));
+    std::fs::write(&broken, b"not a mapping").unwrap();
+    assert_eq!(Dictionary::open(&broken), Err(DictionaryError::Unavailable));
+    assert_eq!(std::fs::read(&broken).unwrap(), b"not a mapping");
+}
+
+#[test]
+fn apply_dictionary_matches_whole_terms_only() {
+    let developer = apply_dictionary("use fast api in rapidapi", &sample_dictionary());
+    assert_eq!(developer, "use FastAPI in rapidapi");
 }
 
 #[test]

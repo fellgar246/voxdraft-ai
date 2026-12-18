@@ -1,4 +1,11 @@
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use cloud_policy::{billing_month, Ledger, BUDGET_MICRO_USD, PAUSE_MICRO_USD};
+use writing_engine::{
+    apply_dictionary, held_out_plan, preview_mode, review_candidate, Dictionary, DictionaryError,
+    Flag, Mode, ModeSwitches,
+};
 
 #[cfg(test)]
 use voice_core::{Access, TargetKind};
@@ -11,6 +18,32 @@ use voice_core::{
 use crate::probes::{FailClosedProbes, Probes};
 use crate::shortcut::{configure_shortcut, ShortcutBook, ShortcutError};
 
+pub struct LocalPreview {
+    pub mode: Mode,
+    pub original: String,
+    pub candidate: Option<String>,
+    pub flags: Vec<Flag>,
+    pub enabled: bool,
+    pub wider_use: bool,
+    pub writes: u32,
+}
+
+pub struct BudgetSnapshot {
+    pub month: String,
+    pub settled_micro: i64,
+    pub pending_micro: i64,
+    pub remaining_micro: i64,
+    pub pause_usd: i64,
+    pub budget_usd: i64,
+    pub warning_usd: Option<u8>,
+}
+
+struct LocalStore {
+    dictionary_path: Option<PathBuf>,
+    dictionary: Result<Dictionary, DictionaryError>,
+    ledger: Option<Ledger>,
+}
+
 /// Desktop coordinator with fail-closed probes and a shortcut book.
 pub struct DesktopShell<C: Clock> {
     coordinator: Coordinator<C>,
@@ -22,6 +55,10 @@ pub struct DesktopShell<C: Clock> {
     focus_field: u64,
     clipboard: String,
     responses: BTreeMap<String, String>,
+    store: LocalStore,
+    writing_mode: Mode,
+    switches: ModeSwitches,
+    model_ready: bool,
 }
 
 pub struct IdleRecogniser;
@@ -33,18 +70,25 @@ impl Recogniser for IdleRecogniser {
 }
 
 impl DesktopShell<SystemClock> {
-    pub fn production() -> Self {
+    /// `data_dir` is chosen by the host. A missing directory leaves stores closed.
+    pub fn production(data_dir: Option<&Path>) -> Self {
         Self::assemble(
             SystemClock,
             FailClosedProbes::snapshot(),
             Box::new(IdleRecogniser),
             MemoryCapture::new(),
+            data_dir,
         )
     }
 }
 
 impl DesktopShell<FakeClock> {
     pub fn test(probes: Probes) -> (Self, ManualRecogniser) {
+        let dir = fresh_store_dir();
+        Self::test_at(probes, &dir)
+    }
+
+    pub fn test_at(probes: Probes, data_dir: &Path) -> (Self, ManualRecogniser) {
         let capture = MemoryCapture::new();
         let recogniser = ManualRecogniser::new();
         let shell = Self::assemble(
@@ -52,6 +96,7 @@ impl DesktopShell<FakeClock> {
             probes,
             Box::new(recogniser.clone()),
             capture,
+            Some(data_dir),
         );
         (shell, recogniser)
     }
@@ -63,6 +108,7 @@ impl<C: Clock> DesktopShell<C> {
         probes: Probes,
         recogniser: Box<dyn Recogniser>,
         capture: MemoryCapture,
+        data_dir: Option<&Path>,
     ) -> Self {
         let coordinator = Coordinator::start(
             clock,
@@ -80,6 +126,10 @@ impl<C: Clock> DesktopShell<C> {
             focus_field: 1,
             clipboard: "CLIPBOARD_KEEP".to_string(),
             responses: BTreeMap::new(),
+            store: open_store(data_dir),
+            writing_mode: Mode::Raw,
+            switches: ModeSwitches::default(),
+            model_ready: false,
         }
     }
 
@@ -246,6 +296,176 @@ impl<C: Clock> DesktopShell<C> {
 
     pub(crate) fn coordinator_mut(&mut self) -> &mut Coordinator<C> {
         &mut self.coordinator
+    }
+
+    pub fn writing_mode(&self) -> Mode {
+        self.writing_mode
+    }
+
+    pub fn wider_use(&self) -> bool {
+        held_out_plan(self.writing_mode).wider_use_enabled
+    }
+
+    pub fn professional_switch(&self) -> bool {
+        self.switches.professional
+    }
+
+    pub fn translate_switch(&self) -> bool {
+        self.switches.translate
+    }
+
+    pub fn developer_switch(&self) -> bool {
+        self.switches.developer
+    }
+
+    pub fn model_ready(&self) -> bool {
+        self.model_ready
+    }
+
+    pub fn set_writing_mode(&mut self, mode: Mode) {
+        self.writing_mode = mode;
+    }
+
+    /// Extended modes only. Raw and Clean are selected, not switched.
+    pub fn set_writing_switch(&mut self, mode: Mode, enabled: bool) -> bool {
+        match mode {
+            Mode::Professional => self.switches.professional = enabled,
+            Mode::Translate => self.switches.translate = enabled,
+            Mode::Developer => self.switches.developer = enabled,
+            Mode::Raw | Mode::Clean => return false,
+        }
+        true
+    }
+
+    pub fn dictionary_entries(&self) -> Result<&[(String, String)], DictionaryError> {
+        self.store
+            .dictionary
+            .as_ref()
+            .map(Dictionary::entries)
+            .map_err(|error| *error)
+    }
+
+    pub fn add_dictionary(
+        &mut self,
+        phrase: &str,
+        replacement: &str,
+    ) -> Result<(), DictionaryError> {
+        self.mutate_dictionary(|dictionary| dictionary.add(phrase, replacement))
+    }
+
+    pub fn edit_dictionary(
+        &mut self,
+        phrase: &str,
+        replacement: &str,
+    ) -> Result<(), DictionaryError> {
+        self.mutate_dictionary(|dictionary| dictionary.edit(phrase, replacement))
+    }
+
+    pub fn remove_dictionary(&mut self, phrase: &str) -> Result<(), DictionaryError> {
+        self.mutate_dictionary(|dictionary| dictionary.remove(phrase))
+    }
+
+    pub fn preview_terms(&self, original: &str) -> Result<(String, String), DictionaryError> {
+        let dictionary = self.store.dictionary.as_ref().map_err(|error| *error)?;
+        let raw = preview_mode(Mode::Raw, original, dictionary, ModeSwitches::default());
+        Ok((
+            raw.candidate.unwrap_or_else(|| original.to_string()),
+            apply_dictionary(original, dictionary),
+        ))
+    }
+
+    pub fn preview_writing(
+        &self,
+        mode: Mode,
+        original: &str,
+    ) -> Result<LocalPreview, DictionaryError> {
+        let stored = match &self.store.dictionary {
+            Ok(dictionary) => dictionary.clone(),
+            Err(error) if mode == Mode::Developer => return Err(*error),
+            Err(_) => Dictionary::default(),
+        };
+        let preview = preview_mode(mode, original, &stored, self.switches);
+        let flags = preview
+            .candidate
+            .as_deref()
+            .map(|candidate| review_candidate(original, candidate))
+            .unwrap_or_default();
+        Ok(LocalPreview {
+            mode: preview.mode,
+            original: preview.original,
+            candidate: preview.candidate,
+            flags,
+            enabled: preview.enabled,
+            wider_use: preview.wider_use,
+            writes: preview.writes,
+        })
+    }
+
+    pub fn budget(&mut self) -> Option<BudgetSnapshot> {
+        let ledger = self.store.ledger.as_ref()?;
+        let month = billing_month(self.coordinator.clock_mut().now_ms());
+        let account = ledger.account(&month).ok()?;
+        let committed = account.settled_micro.saturating_add(account.pending_micro);
+        Some(BudgetSnapshot {
+            month,
+            settled_micro: account.settled_micro,
+            pending_micro: account.pending_micro,
+            remaining_micro: PAUSE_MICRO_USD.saturating_sub(committed),
+            pause_usd: PAUSE_MICRO_USD / 1_000_000,
+            budget_usd: BUDGET_MICRO_USD / 1_000_000,
+            warning_usd: Ledger::warning_usd(committed),
+        })
+    }
+
+    fn mutate_dictionary(
+        &mut self,
+        change: impl FnOnce(&mut Dictionary) -> Result<(), DictionaryError>,
+    ) -> Result<(), DictionaryError> {
+        let path = self
+            .store
+            .dictionary_path
+            .clone()
+            .ok_or(DictionaryError::Unavailable)?;
+        let current = self.store.dictionary.as_ref().map_err(|error| *error)?;
+        let mut next = current.clone();
+        change(&mut next)?;
+        next.save(&path)?;
+        self.store.dictionary = Ok(next);
+        Ok(())
+    }
+}
+
+fn open_store(data_dir: Option<&Path>) -> LocalStore {
+    let Some(dir) = data_dir else {
+        return LocalStore::closed();
+    };
+    if std::fs::create_dir_all(dir).is_err() {
+        return LocalStore::closed();
+    }
+    let dictionary_path = dir.join("dictionary.tsv");
+    let dictionary = Dictionary::open(&dictionary_path);
+    let ledger = Ledger::open(&dir.join("ledger.sqlite")).ok();
+    LocalStore {
+        dictionary_path: dictionary.is_ok().then_some(dictionary_path),
+        dictionary,
+        ledger,
+    }
+}
+
+fn fresh_store_dir() -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!("voxdraft-store-{}-{id}", std::process::id()))
+}
+
+impl LocalStore {
+    fn closed() -> Self {
+        Self {
+            dictionary_path: None,
+            dictionary: Err(DictionaryError::Unavailable),
+            ledger: None,
+        }
     }
 }
 

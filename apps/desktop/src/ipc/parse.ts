@@ -10,6 +10,11 @@ const ALLOWED = new Set([
   "confirmed",
   "action",
   "model",
+  "mode",
+  "original",
+  "phrase",
+  "replacement",
+  "enabled",
 ]);
 
 export type ParseResult =

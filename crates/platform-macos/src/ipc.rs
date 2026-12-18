@@ -1,6 +1,7 @@
 use serde_json::{json, Map, Value};
 
 use voice_core::{CommandOutput, WindowRole};
+use writing_engine::{DictionaryError, Flag, Mode};
 
 use crate::shell::{block_code, DesktopShell, ShellConfigError};
 use voice_core::Clock;
@@ -17,6 +18,11 @@ const ALLOWED: &[&str] = &[
     "confirmed",
     "action",
     "model",
+    "mode",
+    "original",
+    "phrase",
+    "replacement",
+    "enabled",
 ];
 
 pub fn window_role(label: &str) -> Option<WindowRole> {
@@ -88,16 +94,18 @@ fn dispatch<C: Clock>(
         "set_cloud_consent" => error("CLOUD_DISABLED"),
         "install_model" => install_model(native, object),
         "read_practice" => read_practice(shell, native),
-        "get_budget" => json!({
-            "v": 1,
-            "month": "utc",
-            "settledMicroUsd": 0,
-            "reservedMicroUsd": 0,
-            "pauseAtUsd": 8,
-            "budgetUsd": 10
-        })
-        .to_string(),
+        "get_budget" => budget(shell, native),
         "resolve_review" => resolve_review(shell, native, object),
+        "preview_writing" => preview_writing(shell, native, object),
+        "preview_dictionary" => preview_dictionary(shell, native, object),
+        "list_dictionary" => list_dictionary(shell, native),
+        "add_dictionary_entry" => mutate_dictionary(shell, native, object, DictionaryChange::Add),
+        "edit_dictionary_entry" => mutate_dictionary(shell, native, object, DictionaryChange::Edit),
+        "remove_dictionary_entry" => {
+            mutate_dictionary(shell, native, object, DictionaryChange::Remove)
+        }
+        "set_writing_mode" => set_writing_mode(shell, native, object),
+        "set_writing_switch" => set_writing_switch(shell, native, object),
         _ => error("INVALID_PAYLOAD"),
     }
 }
@@ -121,6 +129,14 @@ fn status<C: Clock>(shell: &DesktopShell<C>) -> String {
         "target": target_name(shell.probes().target),
         "shortcut": shell.shortcut(),
         "language": shell.language(),
+        "writingMode": mode_name(shell.writing_mode()),
+        "widerUse": shell.wider_use(),
+        "liveAi": false,
+        "professional": shell.professional_switch(),
+        "translate": shell.translate_switch(),
+        "developer": shell.developer_switch(),
+        "model": if shell.model_ready() { "ready" } else { "unavailable" },
+        "cloud": "disabled",
         "message": public_message(shell),
         "reviewWarning": shell
             .coordinator_session()
@@ -314,6 +330,266 @@ fn target_name(target: voice_core::TargetKind) -> &'static str {
     }
 }
 
+enum DictionaryChange {
+    Add,
+    Edit,
+    Remove,
+}
+
+fn allows_settings(native: WindowRole) -> bool {
+    matches!(native, WindowRole::Main | WindowRole::Settings)
+}
+
+fn budget<C: Clock>(shell: &mut DesktopShell<C>, native: WindowRole) -> String {
+    if !allows_settings(native) {
+        return error("PERMISSION_DENIED");
+    }
+    match shell.budget() {
+        Some(snapshot) => {
+            let warning = match snapshot.warning_usd {
+                Some(level) => Value::from(level),
+                None => Value::Null,
+            };
+            json!({
+                "v": 1,
+                "available": true,
+                "month": snapshot.month,
+                "settledMicroUsd": snapshot.settled_micro,
+                "reservedMicroUsd": snapshot.pending_micro,
+                "remainingMicroUsd": snapshot.remaining_micro,
+                "pauseAtUsd": snapshot.pause_usd,
+                "budgetUsd": snapshot.budget_usd,
+                "warningUsd": warning,
+                "cloud": "disabled",
+                "paidCalls": "disabled"
+            })
+            .to_string()
+        }
+        None => json!({
+            "v": 1,
+            "available": false,
+            "code": "LEDGER_UNAVAILABLE",
+            "cloud": "disabled",
+            "paidCalls": "disabled",
+            "recovery": "guidance"
+        })
+        .to_string(),
+    }
+}
+
+fn preview_writing<C: Clock>(
+    shell: &mut DesktopShell<C>,
+    native: WindowRole,
+    object: &Map<String, Value>,
+) -> String {
+    if !allows_settings(native) {
+        return error("PERMISSION_DENIED");
+    }
+    let Some(mode) = object
+        .get("mode")
+        .and_then(Value::as_str)
+        .and_then(parse_mode)
+    else {
+        return error("INVALID_PAYLOAD");
+    };
+    let Some(original) = bounded_text(object, "original", 8_000) else {
+        return error("INVALID_PAYLOAD");
+    };
+    match shell.preview_writing(mode, original) {
+        Ok(preview) => {
+            let flags: Vec<&str> = preview.flags.iter().copied().map(flag_name).collect();
+            json!({
+                "v": 1,
+                "mode": mode_name(preview.mode),
+                "original": preview.original,
+                "candidate": preview.candidate,
+                "flags": flags,
+                "suppressed": preview.candidate.is_none() || !preview.enabled,
+                "enabled": preview.enabled,
+                "widerUse": preview.wider_use,
+                "writes": preview.writes,
+                "liveAi": false
+            })
+            .to_string()
+        }
+        Err(cause) => dictionary_error(cause),
+    }
+}
+
+fn preview_dictionary<C: Clock>(
+    shell: &DesktopShell<C>,
+    native: WindowRole,
+    object: &Map<String, Value>,
+) -> String {
+    if !allows_settings(native) {
+        return error("PERMISSION_DENIED");
+    }
+    let Some(original) = bounded_text(object, "original", 8_000) else {
+        return error("INVALID_PAYLOAD");
+    };
+    match shell.preview_terms(original) {
+        Ok((raw, developer)) => json!({
+            "v": 1,
+            "raw": raw,
+            "developer": developer,
+            "writes": 0,
+            "widerUse": false,
+            "liveAi": false
+        })
+        .to_string(),
+        Err(cause) => dictionary_error(cause),
+    }
+}
+
+fn list_dictionary<C: Clock>(shell: &DesktopShell<C>, native: WindowRole) -> String {
+    if !allows_settings(native) {
+        return error("PERMISSION_DENIED");
+    }
+    dictionary_body(shell)
+}
+
+fn mutate_dictionary<C: Clock>(
+    shell: &mut DesktopShell<C>,
+    native: WindowRole,
+    object: &Map<String, Value>,
+    change: DictionaryChange,
+) -> String {
+    if !allows_settings(native) {
+        return error("PERMISSION_DENIED");
+    }
+    let Some(phrase) = object.get("phrase").and_then(Value::as_str) else {
+        return error("INVALID_PAYLOAD");
+    };
+    let replacement = object.get("replacement").and_then(Value::as_str);
+    let result = match change {
+        DictionaryChange::Add => {
+            let Some(replacement) = replacement else {
+                return error("INVALID_PAYLOAD");
+            };
+            shell.add_dictionary(phrase, replacement)
+        }
+        DictionaryChange::Edit => {
+            let Some(replacement) = replacement else {
+                return error("INVALID_PAYLOAD");
+            };
+            shell.edit_dictionary(phrase, replacement)
+        }
+        DictionaryChange::Remove => shell.remove_dictionary(phrase),
+    };
+    if let Err(cause) = result {
+        return dictionary_error(cause);
+    }
+    dictionary_body(shell)
+}
+
+fn set_writing_mode<C: Clock>(
+    shell: &mut DesktopShell<C>,
+    native: WindowRole,
+    object: &Map<String, Value>,
+) -> String {
+    if !allows_settings(native) {
+        return error("PERMISSION_DENIED");
+    }
+    let Some(mode) = object
+        .get("mode")
+        .and_then(Value::as_str)
+        .and_then(parse_mode)
+    else {
+        return error("INVALID_PAYLOAD");
+    };
+    shell.set_writing_mode(mode);
+    status(shell)
+}
+
+fn set_writing_switch<C: Clock>(
+    shell: &mut DesktopShell<C>,
+    native: WindowRole,
+    object: &Map<String, Value>,
+) -> String {
+    if !allows_settings(native) {
+        return error("PERMISSION_DENIED");
+    }
+    let Some(mode) = object
+        .get("mode")
+        .and_then(Value::as_str)
+        .and_then(parse_mode)
+    else {
+        return error("INVALID_PAYLOAD");
+    };
+    let Some(enabled) = object.get("enabled").and_then(Value::as_bool) else {
+        return error("INVALID_PAYLOAD");
+    };
+    if !shell.set_writing_switch(mode, enabled) {
+        return error("INVALID_PAYLOAD");
+    }
+    status(shell)
+}
+
+fn dictionary_body<C: Clock>(shell: &DesktopShell<C>) -> String {
+    match shell.dictionary_entries() {
+        Ok(entries) => json!({ "v": 1, "entries": entry_values(entries) }).to_string(),
+        Err(cause) => dictionary_error(cause),
+    }
+}
+
+fn entry_values(entries: &[(String, String)]) -> Vec<Value> {
+    entries
+        .iter()
+        .map(|(phrase, replacement)| json!({ "phrase": phrase, "replacement": replacement }))
+        .collect()
+}
+
+fn bounded_text<'a>(object: &'a Map<String, Value>, key: &str, limit: usize) -> Option<&'a str> {
+    let text = object.get(key).and_then(Value::as_str)?;
+    if text.len() > limit || text.chars().any(|character| character == '\0') {
+        None
+    } else {
+        Some(text)
+    }
+}
+
+fn dictionary_error(cause: DictionaryError) -> String {
+    error(match cause {
+        DictionaryError::Empty => "DICTIONARY_EMPTY",
+        DictionaryError::Duplicate => "DICTIONARY_DUPLICATE",
+        DictionaryError::Missing => "DICTIONARY_MISSING",
+        DictionaryError::Unavailable => "DICTIONARY_UNAVAILABLE",
+        DictionaryError::Rejected => "DICTIONARY_REJECTED",
+    })
+}
+
+fn parse_mode(value: &str) -> Option<Mode> {
+    match value {
+        "raw" => Some(Mode::Raw),
+        "clean" => Some(Mode::Clean),
+        "professional" => Some(Mode::Professional),
+        "translate" => Some(Mode::Translate),
+        "developer" => Some(Mode::Developer),
+        _ => None,
+    }
+}
+
+fn mode_name(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Raw => "raw",
+        Mode::Clean => "clean",
+        Mode::Professional => "professional",
+        Mode::Translate => "translate",
+        Mode::Developer => "developer",
+    }
+}
+
+fn flag_name(flag: Flag) -> &'static str {
+    match flag {
+        Flag::Negation => "negation",
+        Flag::Number => "number",
+        Flag::Identifier => "identifier",
+        Flag::Instruction => "instruction",
+        Flag::Markup => "markup",
+        Flag::Commitment => "commitment",
+    }
+}
+
 impl std::fmt::Display for ShellConfigError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -487,5 +763,288 @@ mod tests {
         );
         assert!(response.contains("SECURE_FIELD"));
         assert_eq!(shell.opens(), 0);
+    }
+
+    fn store_dir(label: &str) -> std::path::PathBuf {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("voxdraft-ipc-{label}-{}-{id}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn status_reports_the_model_and_writing_mode_without_live_ai() {
+        let (mut shell, _) = DesktopShell::test(granted(TargetKind::Eligible));
+        let response = handle_json(
+            &mut shell,
+            WindowRole::Overlay,
+            r#"{"v":1,"requestId":"status-mode","command":"get_status"}"#,
+        );
+        assert!(response.contains("\"writingMode\":\"raw\""));
+        assert!(response.contains("\"widerUse\":true"));
+        assert!(response.contains("\"liveAi\":false"));
+        assert!(response.contains("\"model\":\"unavailable\""));
+        assert!(response.contains("\"cloud\":\"disabled\""));
+        assert!(!response.contains("http"));
+    }
+
+    #[test]
+    fn writing_preview_comes_from_the_engine_and_does_not_write() {
+        let (mut shell, _) = DesktopShell::test(granted(TargetKind::Eligible));
+        let clean = handle_json(
+            &mut shell,
+            WindowRole::Main,
+            r#"{"v":1,"requestId":"clean-1","command":"preview_writing","mode":"clean","original":"um no borres user_id"}"#,
+        );
+        assert!(clean.contains("\"candidate\":\"no borres user_id\""));
+        assert!(clean.contains("\"writes\":0"));
+        assert!(clean.contains("\"liveAi\":false"));
+        assert!(clean.contains("\"widerUse\":true"));
+        assert!(!clean.contains("\"flags\":[\"negation\"]"));
+
+        let denied = handle_json(
+            &mut shell,
+            WindowRole::Overlay,
+            r#"{"v":1,"requestId":"clean-2","command":"preview_writing","mode":"clean","original":"SENTINEL_PREVIEW"}"#,
+        );
+        assert!(denied.contains("PERMISSION_DENIED"));
+        assert!(!denied.contains("SENTINEL_PREVIEW"));
+
+        let switched = handle_json(
+            &mut shell,
+            WindowRole::Settings,
+            r#"{"v":1,"requestId":"switch-1","command":"set_writing_switch","mode":"professional","enabled":true}"#,
+        );
+        assert!(switched.contains("\"professional\":true"));
+        assert!(switched.contains("\"liveAi\":false"));
+        let professional = handle_json(
+            &mut shell,
+            WindowRole::Main,
+            r#"{"v":1,"requestId":"pro-1","command":"preview_writing","mode":"professional","original":"please review the change"}"#,
+        );
+        assert!(professional.contains("\"candidate\":\"Please review the change.\""));
+        assert!(professional.contains("\"widerUse\":false"));
+        assert!(professional.contains("\"writes\":0"));
+        assert!(professional.contains("\"liveAi\":false"));
+    }
+
+    #[test]
+    fn dictionary_changes_persist_and_keep_raw_and_substrings() {
+        let dir = store_dir("dictionary");
+        let sample = "use fast api in rapidapi";
+        let (mut shell, _) = DesktopShell::test_at(granted(TargetKind::Eligible), &dir);
+        let added = handle_json(
+            &mut shell,
+            WindowRole::Main,
+            r#"{"v":1,"requestId":"add-1","command":"add_dictionary_entry","phrase":"fast api","replacement":"FastAPI"}"#,
+        );
+        assert!(added.contains("\"phrase\":\"fast api\""));
+        let again = handle_json(
+            &mut shell,
+            WindowRole::Main,
+            r#"{"v":1,"requestId":"add-1","command":"add_dictionary_entry","phrase":"fast api","replacement":"Other"}"#,
+        );
+        assert_eq!(added, again);
+        let duplicate = handle_json(
+            &mut shell,
+            WindowRole::Main,
+            r#"{"v":1,"requestId":"add-2","command":"add_dictionary_entry","phrase":"fast api","replacement":"Other"}"#,
+        );
+        assert!(duplicate.contains("DICTIONARY_DUPLICATE"));
+        let edited = handle_json(
+            &mut shell,
+            WindowRole::Main,
+            r#"{"v":1,"requestId":"edit-1","command":"edit_dictionary_entry","phrase":"fast api","replacement":"Fast API"}"#,
+        );
+        assert!(edited.contains("\"replacement\":\"Fast API\""));
+        handle_json(
+            &mut shell,
+            WindowRole::Main,
+            r#"{"v":1,"requestId":"edit-2","command":"edit_dictionary_entry","phrase":"fast api","replacement":"FastAPI"}"#,
+        );
+        let preview = handle_json(
+            &mut shell,
+            WindowRole::Main,
+            &format!(
+                r#"{{"v":1,"requestId":"terms-1","command":"preview_dictionary","original":"{sample}"}}"#
+            ),
+        );
+        assert!(preview.contains("\"raw\":\"use fast api in rapidapi\""));
+        assert!(preview.contains("\"developer\":\"use FastAPI in rapidapi\""));
+        assert!(preview.contains("\"writes\":0"));
+        assert!(!preview.contains("aws"));
+        assert!(!preview.contains(&dir.display().to_string()));
+
+        let raw = handle_json(
+            &mut shell,
+            WindowRole::Main,
+            &format!(
+                r#"{{"v":1,"requestId":"raw-1","command":"preview_writing","mode":"raw","original":"{sample}"}}"#
+            ),
+        );
+        assert!(raw.contains("\"candidate\":\"use fast api in rapidapi\""));
+        let held = handle_json(
+            &mut shell,
+            WindowRole::Main,
+            &format!(
+                r#"{{"v":1,"requestId":"dev-off","command":"preview_writing","mode":"developer","original":"{sample}"}}"#
+            ),
+        );
+        assert!(held.contains("\"enabled\":false"));
+        assert!(!held.contains("FastAPI"));
+        handle_json(
+            &mut shell,
+            WindowRole::Main,
+            r#"{"v":1,"requestId":"dev-on","command":"set_writing_switch","mode":"developer","enabled":true}"#,
+        );
+        let developer = handle_json(
+            &mut shell,
+            WindowRole::Main,
+            &format!(
+                r#"{{"v":1,"requestId":"dev-1","command":"preview_writing","mode":"developer","original":"{sample}"}}"#
+            ),
+        );
+        assert!(developer.contains("\"candidate\":\"use FastAPI in rapidapi\""));
+        assert!(developer.contains("\"widerUse\":false"));
+        assert!(developer.contains("\"writes\":0"));
+
+        drop(shell);
+        let (mut reopened, _) = DesktopShell::test_at(granted(TargetKind::Eligible), &dir);
+        let listed = handle_json(
+            &mut reopened,
+            WindowRole::Main,
+            r#"{"v":1,"requestId":"list-2","command":"list_dictionary"}"#,
+        );
+        assert!(listed.contains("\"phrase\":\"fast api\""));
+        let removed = handle_json(
+            &mut reopened,
+            WindowRole::Main,
+            r#"{"v":1,"requestId":"remove-1","command":"remove_dictionary_entry","phrase":"fast api"}"#,
+        );
+        assert!(removed.contains("\"entries\":[]"));
+        let hidden = handle_json(
+            &mut reopened,
+            WindowRole::Review,
+            r#"{"v":1,"requestId":"list-hidden","command":"list_dictionary"}"#,
+        );
+        assert!(hidden.contains("PERMISSION_DENIED"));
+        assert!(!hidden.contains("fast api"));
+    }
+
+    #[test]
+    fn budget_reads_settled_and_pending_rows() {
+        let dir = store_dir("budget");
+        {
+            let ledger = cloud_policy::Ledger::open(&dir.join("ledger.sqlite")).unwrap();
+            ledger
+                .reserve(&cloud_policy::Reservation {
+                    id: "settled-row".to_string(),
+                    month: "1970-01".to_string(),
+                    amount_micro: 4_000_000,
+                    price_version: 1,
+                })
+                .unwrap();
+            ledger.settle("settled-row", 4_000_000).unwrap();
+            ledger
+                .reserve(&cloud_policy::Reservation {
+                    id: "pending-row".to_string(),
+                    month: "1970-01".to_string(),
+                    amount_micro: 1_000_000,
+                    price_version: 1,
+                })
+                .unwrap();
+        }
+        let (mut shell, _) = DesktopShell::test_at(granted(TargetKind::Eligible), &dir);
+        let response = handle_json(
+            &mut shell,
+            WindowRole::Main,
+            r#"{"v":1,"requestId":"budget-1","command":"get_budget"}"#,
+        );
+        assert!(response.contains("\"month\":\"1970-01\""));
+        assert!(response.contains("\"settledMicroUsd\":4000000"));
+        assert!(response.contains("\"reservedMicroUsd\":1000000"));
+        assert!(response.contains("\"remainingMicroUsd\":3000000"));
+        assert!(response.contains("\"warningUsd\":5"));
+        assert!(response.contains("\"pauseAtUsd\":8"));
+        assert!(response.contains("\"budgetUsd\":10"));
+        assert!(response.contains("\"paidCalls\":\"disabled\""));
+        assert!(!response.contains(&dir.display().to_string()));
+        let denied = handle_json(
+            &mut shell,
+            WindowRole::Overlay,
+            r#"{"v":1,"requestId":"budget-2","command":"get_budget"}"#,
+        );
+        assert!(denied.contains("PERMISSION_DENIED"));
+        assert!(!denied.contains("settledMicroUsd"));
+    }
+
+    #[test]
+    fn a_corrupt_ledger_stays_unavailable_and_cloud_stays_off() {
+        let dir = store_dir("corrupt");
+        let ledger_path = dir.join("ledger.sqlite");
+        std::fs::write(&ledger_path, b"not a database").unwrap();
+        let (mut shell, _) = DesktopShell::test_at(granted(TargetKind::Eligible), &dir);
+        let response = handle_json(
+            &mut shell,
+            WindowRole::Main,
+            r#"{"v":1,"requestId":"budget-bad","command":"get_budget"}"#,
+        );
+        assert!(response.contains("LEDGER_UNAVAILABLE"));
+        assert!(!response.contains("settledMicroUsd"));
+        let consent = handle_json(
+            &mut shell,
+            WindowRole::Main,
+            r#"{"v":1,"requestId":"consent-1","command":"set_cloud_consent","confirmed":true,"expectedRevision":1}"#,
+        );
+        assert!(consent.contains("CLOUD_DISABLED"));
+        assert_eq!(std::fs::read(&ledger_path).unwrap(), b"not a database");
+        let again = handle_json(
+            &mut shell,
+            WindowRole::Settings,
+            r#"{"v":1,"requestId":"budget-bad-2","command":"get_budget"}"#,
+        );
+        assert!(again.contains("LEDGER_UNAVAILABLE"));
+    }
+
+    #[test]
+    fn invalid_writing_payloads_do_not_change_the_dictionary() {
+        let dir = store_dir("invalid");
+        let (mut shell, _) = DesktopShell::test_at(granted(TargetKind::Eligible), &dir);
+        for body in [
+            r#"{"v":1,"requestId":"bad-path","command":"add_dictionary_entry","phrase":"fast api","replacement":"FastAPI","path":"/tmp/x"}"#,
+            r#"{"v":1,"requestId":"bad-mode","command":"preview_writing","mode":"ship","original":"hello"}"#,
+            r#"{"v":1,"requestId":"bad-long","command":"preview_writing","mode":"clean","original":""}"#,
+            "{\"v\":1,\"requestId\":\"bad-tab\",\"command\":\"add_dictionary_entry\",\"phrase\":\"fast\tapi\",\"replacement\":\"FastAPI\"}",
+            r#"{"v":1,"requestId":"bad-switch","command":"set_writing_switch","mode":"raw","enabled":true}"#,
+        ] {
+            if body.contains("bad-long") {
+                let long = format!(
+                    r#"{{"v":1,"requestId":"bad-long","command":"preview_writing","mode":"clean","original":"{}"}}"#,
+                    "a".repeat(8_001)
+                );
+                let response = handle_json(&mut shell, WindowRole::Main, &long);
+                assert!(response.contains("INVALID_PAYLOAD"), "{response}");
+                continue;
+            }
+            let response = handle_json(&mut shell, WindowRole::Main, body);
+            assert!(
+                response.contains("INVALID_PAYLOAD") || response.contains("DICTIONARY_REJECTED"),
+                "{response}"
+            );
+        }
+        let listed = handle_json(
+            &mut shell,
+            WindowRole::Main,
+            r#"{"v":1,"requestId":"list-empty","command":"list_dictionary"}"#,
+        );
+        assert!(listed.contains("\"entries\":[]"));
+        assert!(!listed.contains("FastAPI"));
+        assert!(!std::fs::read_to_string(dir.join("dictionary.tsv"))
+            .unwrap_or_default()
+            .contains("FastAPI"));
     }
 }

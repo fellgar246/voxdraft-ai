@@ -19,6 +19,11 @@ fn dispatch(window: tauri::Window, state: tauri::State<AppState>, body: String) 
     handle_json(&mut shell, role, &body)
 }
 
+fn host_data_dir() -> Option<std::path::PathBuf> {
+    let home = std::env::var_os("HOME")?;
+    Some(std::path::PathBuf::from(home).join("Library/Application Support/com.voxdraft.desktop"))
+}
+
 fn denied() -> String {
     serde_json::json!({
         "v": 1,
@@ -31,7 +36,7 @@ fn denied() -> String {
 pub fn run() {
     tauri::Builder::default()
         .manage(AppState {
-            shell: Mutex::new(DesktopShell::production()),
+            shell: Mutex::new(DesktopShell::production(host_data_dir().as_deref())),
         })
         .invoke_handler(tauri::generate_handler![dispatch])
         .setup(|app| {

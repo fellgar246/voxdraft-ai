@@ -12,7 +12,10 @@ mod ledger;
 
 pub use consent::{Consent, ConsentError};
 pub use gate::{attempt_send, prepare, Attempt, Deny, FakeTransport};
-pub use ledger::{Ledger, LedgerError, Reservation, BUDGET_MICRO_USD, PAUSE_MICRO_USD};
+pub use ledger::{
+    billing_month, Ledger, LedgerError, MonthAccount, Reservation, BUDGET_MICRO_USD,
+    PAUSE_MICRO_USD,
+};
 
 /// Local dictation does not depend on a cloud profile.
 pub fn local_dictation_available() -> bool {

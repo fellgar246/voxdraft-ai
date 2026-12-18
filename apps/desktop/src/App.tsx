@@ -9,8 +9,17 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
-import { applyTerms, normalizePhrase, type TermMapping } from "./dictionary";
-import type { Budget, DesktopClient, DestinationId, PublicStatus, ShellView } from "./types";
+import type {
+  Budget,
+  DesktopClient,
+  DestinationId,
+  DictionaryEntry,
+  PublicStatus,
+  ShellView,
+  TermPreview,
+  WritingMode,
+  WritingPreview,
+} from "./types";
 import { destinations } from "./types";
 
 const icons: Record<DestinationId, LucideIcon> = {
@@ -82,7 +91,9 @@ export function App({ client, view = "main", initialStatus }: AppProps) {
             );
           })}
         </nav>
-        <p className="side-note">Local model not installed</p>
+        <p className="side-note">
+          {status?.model === "ready" ? "Local model ready" : "Local model not installed"}
+        </p>
       </aside>
       <section>
         {status ? (
@@ -118,13 +129,13 @@ function Screen({
     return <Dictation client={client} status={status} onStatus={onStatus} />;
   }
   if (destination === "writing") {
-    return <Writing client={client} />;
+    return <Writing client={client} status={status} onStatus={onStatus} />;
   }
   if (destination === "dictionary") {
-    return <DictionaryScreen />;
+    return <DictionaryScreen client={client} />;
   }
   if (destination === "models") {
-    return <Models client={client} />;
+    return <Models client={client} status={status} />;
   }
   if (destination === "privacy") {
     return <Privacy client={client} />;
@@ -144,10 +155,11 @@ function HomeScreen({
   onNavigate: (destination: DestinationId) => void;
 }) {
   const previewAllowed = canPreview(status);
+  const readiness = describeReadiness(status);
   return (
     <>
-      <p className="tag">Ready on this Mac</p>
-      <h1>Ready to dictate</h1>
+      <p className="tag">{readiness.tag}</p>
+      <h1>{readiness.title}</h1>
       <p>Hold {status.shortcut || "the shortcut"} to speak. Release to finish.</p>
       <p role="status">{status.message}</p>
       {status.state === "recording" || status.state === "decoding" ? (
@@ -155,7 +167,11 @@ function HomeScreen({
       ) : null}
         <article className="card">
           <h2>Practice dictation</h2>
-          <p>{status.language === "es" ? "Spanish" : "English"} · Raw · Local</p>
+          <p>
+            {status.language === "es" ? "Spanish" : "English"} · {modeLabel(status.writingMode)}
+            {status.widerUse ? "" : " · not for wider use"} · Local ·{" "}
+            {status.liveAi ? "Live AI is not available in this build." : "Live AI off"}
+          </p>
           <PracticeField client={client} state={status.state} />
           <div className="row">
           <button
@@ -199,7 +215,7 @@ function PracticeField({ client, state }: { client: DesktopClient; state: Public
   );
 }
 
-function Models({ client }: { client: DesktopClient }) {
+function Models({ client, status }: { client: DesktopClient; status: PublicStatus }) {
   const [consent, setConsent] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const catalogue = [
@@ -209,6 +225,11 @@ function Models({ client }: { client: DesktopClient }) {
   return (
     <>
       <h1>Models</h1>
+      <p>
+        {status.model === "ready"
+          ? "A local model is active."
+          : "No local model is installed. Recognition stays unavailable until a verified file is activated."}
+      </p>
       {catalogue.map(([id, name, size, destination]) => (
         <article className="card" key={id}>
           <h2>{name}</h2>
@@ -245,13 +266,36 @@ function Models({ client }: { client: DesktopClient }) {
 
 const SAMPLE = "use fast api in rapidapi";
 
-function DictionaryScreen() {
-  const [entries, setEntries] = useState<TermMapping[]>([]);
+function DictionaryScreen({ client }: { client: DesktopClient }) {
+  const [entries, setEntries] = useState<DictionaryEntry[]>([]);
   const [phrase, setPhrase] = useState("fast api");
   const [replacement, setReplacement] = useState("FastAPI");
   const [editing, setEditing] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const developer = applyTerms(SAMPLE, entries);
+  const [preview, setPreview] = useState<TermPreview | null>(null);
+
+  async function refresh() {
+    const listed = await client.listDictionary();
+    if (listed.code) {
+      setEntries([]);
+      setPreview(null);
+      setNotice(dictionaryMessage(listed.code));
+      return;
+    }
+    setEntries(listed.entries);
+    const terms = await client.previewDictionary({ original: SAMPLE });
+    if (terms.code || terms.writes !== 0 || terms.liveAi) {
+      setPreview(null);
+      setNotice(dictionaryMessage(terms.code ?? "DICTIONARY_UNAVAILABLE"));
+      return;
+    }
+    setPreview(terms);
+  }
+
+  useEffect(() => {
+    void refresh();
+  }, [client]);
+
   return (
     <>
       <h1>Dictionary</h1>
@@ -268,27 +312,22 @@ function DictionaryScreen() {
         <button
           type="button"
           onClick={() => {
-            const key = normalizePhrase(phrase);
-            if (!key || !replacement.trim()) {
-              setNotice("Enter a whole phrase and a replacement.");
-              return;
-            }
-            if (editing) {
-              setEntries((current) =>
-                current.map((entry) =>
-                  normalizePhrase(entry.phrase) === key ? { phrase: key, replacement: replacement.trim() } : entry,
-                ),
-              );
+            void (async () => {
+              const result = editing
+                ? await client.editDictionaryEntry({ phrase, replacement })
+                : await client.addDictionaryEntry({ phrase, replacement });
+              if (result.code) {
+                setNotice(dictionaryMessage(result.code));
+                return;
+              }
               setEditing(false);
-              setNotice("Mapping updated. Nothing is inserted automatically.");
-              return;
-            }
-            if (entries.some((entry) => normalizePhrase(entry.phrase) === key)) {
-              setNotice("That phrase already exists.");
-              return;
-            }
-            setEntries((current) => [...current, { phrase: key, replacement: replacement.trim() }]);
-            setNotice("Mapping added. Nothing is inserted automatically.");
+              setNotice(
+                editing
+                  ? "Mapping updated. Nothing is inserted automatically."
+                  : "Mapping added. Nothing is inserted automatically.",
+              );
+              await refresh();
+            })();
           }}
         >
           {editing ? "Save mapping" : "Add mapping"}
@@ -309,85 +348,72 @@ function DictionaryScreen() {
             <button
               type="button"
               onClick={() => {
-                setEntries((current) => current.filter((item) => item.phrase !== entry.phrase));
-                setEditing(false);
-                setNotice("Mapping removed. Raw stays unchanged.");
+                void (async () => {
+                  const result = await client.removeDictionaryEntry({ phrase: entry.phrase });
+                  if (result.code) {
+                    setNotice(dictionaryMessage(result.code));
+                    return;
+                  }
+                  setEditing(false);
+                  setNotice("Mapping removed. Raw stays unchanged.");
+                  await refresh();
+                })();
               }}
             >
               Remove {entry.phrase}
             </button>
           </p>
         ))}
-        <p>{`Raw: ${SAMPLE}`}</p>
-        <p>{`Developer: ${developer}`}</p>
+        {preview ? (
+          <>
+            <p>{`Raw: ${preview.raw}`}</p>
+            <p>{`Developer: ${preview.developer}`}</p>
+          </>
+        ) : null}
         {notice ? <p className="warning">{notice}</p> : null}
       </article>
     </>
   );
 }
 
-function ExtendedModes() {
-  const [professional, setProfessional] = useState(false);
-  const [translate, setTranslate] = useState(false);
-  const [developer, setDeveloper] = useState(false);
-  return (
-    <article className="card">
-      <h2>Professional, translate, developer</h2>
-      <p>These modes stay off for wider use until the held-out evaluation. Paid calls stay disabled.</p>
-      <label>
-        <input
-          type="checkbox"
-          checked={professional}
-          onChange={(event) => setProfessional(event.target.checked)}
-        />
-        Professional
-      </label>
-      <label>
-        <input type="checkbox" checked={translate} onChange={(event) => setTranslate(event.target.checked)} />
-        Translate
-      </label>
-      <label>
-        <input type="checkbox" checked={developer} onChange={(event) => setDeveloper(event.target.checked)} />
-        Developer
-      </label>
-      {professional ? (
-        <p>Preview: Please review the change. No commitment was added. Nothing is inserted automatically.</p>
-      ) : null}
-      {translate ? (
-        <p>Preview: Translate the field user_id. The identifier stays. Nothing is inserted automatically.</p>
-      ) : null}
-      {developer ? (
-        <p>Developer applies saved whole-term mappings only. Nothing is inserted automatically.</p>
-      ) : null}
-    </article>
-  );
-}
-
-function Writing({ client }: { client: DesktopClient }) {
+function Writing({
+  client,
+  status,
+  onStatus,
+}: {
+  client: DesktopClient;
+  status: PublicStatus;
+  onStatus: (status: PublicStatus) => void;
+}) {
   const [notice, setNotice] = useState<string | null>(null);
+  const [extended, setExtended] = useState<WritingPreview | null>(null);
   return (
     <>
       <h1>Writing</h1>
+      <p>
+        Selected mode: {modeLabel(status.writingMode)}.{" "}
+        {status.widerUse ? "Available for local use." : "Not available for wider use."}{" "}
+        {status.liveAi ? "Live AI is not available in this build." : "This is not live AI."}
+      </p>
       <article className="card">
         <h2>Raw</h2>
         <p>Original wording stays on this Mac.</p>
+        <button type="button" onClick={() => void chooseMode(client, "raw", onStatus)}>
+          Use Raw
+        </button>
       </article>
       <article className="card">
         <h2>Clean</h2>
         <p>Local cleanup removes fillers. A candidate is shown beside the original and is not inserted.</p>
         <p>Changed negation, numbers, or identifiers stay in review.</p>
+        <button type="button" onClick={() => void chooseMode(client, "clean", onStatus)}>
+          Use Clean
+        </button>
         <button
           type="button"
           onClick={() => {
-            void client.previewClean({ original: "um no borres user_id" }).then((result) => {
-              if (result.suppressed || !result.candidate) {
-                setNotice(`Original kept. ${result.original}`);
-                return;
-              }
-              const flags = result.flags.length > 0 ? ` Flags: ${result.flags.join(", ")}.` : "";
-              setNotice(
-                `Original: ${result.original} Candidate: ${result.candidate}.${flags} Nothing is inserted automatically.`,
-              );
+            void client.previewWriting({ mode: "clean", original: "um no borres user_id" }).then((result) => {
+              setNotice(previewCopy(result));
             });
           }}
         >
@@ -395,8 +421,81 @@ function Writing({ client }: { client: DesktopClient }) {
         </button>
         {notice ? <p className="warning">{notice}</p> : null}
       </article>
-      <ExtendedModes />
+      <ExtendedModes client={client} status={status} onStatus={onStatus} preview={extended} onPreview={setExtended} />
     </>
+  );
+}
+
+function ExtendedModes({
+  client,
+  status,
+  onStatus,
+  preview,
+  onPreview,
+}: {
+  client: DesktopClient;
+  status: PublicStatus;
+  onStatus: (status: PublicStatus) => void;
+  preview: WritingPreview | null;
+  onPreview: (preview: WritingPreview | null) => void;
+}) {
+  const samples = {
+    professional: "please review the change",
+    translate: "Traduce el campo user_id",
+    developer: SAMPLE,
+  } as const;
+  async function toggle(mode: keyof typeof samples, enabled: boolean) {
+    const result = await client.setWritingSwitch({ mode, enabled });
+    if (result.code) {
+      onPreview({
+        code: result.code,
+        original: samples[mode],
+        flags: [],
+        suppressed: true,
+        enabled: false,
+        widerUse: false,
+        writes: 0,
+        liveAi: false,
+      });
+      return;
+    }
+    onStatus(await client.getStatus());
+    if (!enabled) {
+      onPreview(null);
+      return;
+    }
+    onPreview(await client.previewWriting({ mode, original: samples[mode] }));
+  }
+  return (
+    <article className="card">
+      <h2>Professional, translate, developer</h2>
+      <p>These modes stay off for wider use until the held-out evaluation. Paid calls stay disabled. This is not live AI.</p>
+      <label>
+        <input
+          type="checkbox"
+          checked={status.professional}
+          onChange={(event) => void toggle("professional", event.target.checked)}
+        />
+        Professional
+      </label>
+      <label>
+        <input
+          type="checkbox"
+          checked={status.translate}
+          onChange={(event) => void toggle("translate", event.target.checked)}
+        />
+        Translate
+      </label>
+      <label>
+        <input
+          type="checkbox"
+          checked={status.developer}
+          onChange={(event) => void toggle("developer", event.target.checked)}
+        />
+        Developer
+      </label>
+      {preview ? <p>{previewCopy(preview)}</p> : null}
+    </article>
   );
 }
 
@@ -406,8 +505,6 @@ function Privacy({ client }: { client: DesktopClient }) {
   useEffect(() => {
     void client.getBudget().then(setBudget);
   }, [client]);
-  const settled = budget?.settledMicroUsd ?? 0;
-  const reserved = budget?.reservedMicroUsd ?? 0;
   return (
     <>
       <h1>Privacy & usage</h1>
@@ -417,7 +514,7 @@ function Privacy({ client }: { client: DesktopClient }) {
           Off by default. A later opt-in would send only the final transcript to US East (N.
           Virginia). Paid calls are disabled in this build.
         </p>
-        <p>Local dictation stays available.</p>
+        <p>Cloud editing is off. Local dictation stays available.</p>
         <button
           type="button"
           onClick={() => {
@@ -436,8 +533,22 @@ function Privacy({ client }: { client: DesktopClient }) {
       </article>
       <article className="card">
         <h2>Estimated spend</h2>
-        <p>{`${formatUsd(settled + reserved)} of $${budget?.budgetUsd ?? 10}. Reserved ${formatUsd(reserved)}.`}</p>
-        <p className="warning">{`Cloud editing pauses at $${budget?.pauseAtUsd ?? 8}. The $${budget?.budgetUsd ?? 10} project budget keeps $2 unused. Local dictation stays available.`}</p>
+        {budget?.available ? (
+          <>
+            <p>{`Billing month ${budget.month} UTC`}</p>
+            <p>{`Settled ${formatUsd(budget.settledMicroUsd)}`}</p>
+            <p>{`Pending ${formatUsd(budget.reservedMicroUsd)}`}</p>
+            <p>{`Remaining operational allowance ${formatUsd(budget.remainingMicroUsd)}`}</p>
+            <p>{`Monthly project budget $${budget.budgetUsd}`}</p>
+            <p>{`${formatUsd(budget.settledMicroUsd + budget.reservedMicroUsd)} of $${budget.budgetUsd}. Reserved ${formatUsd(budget.reservedMicroUsd)}.`}</p>
+            {budget.warningUsd ? <p className="warning">{`Spend has reached $${budget.warningUsd}.`}</p> : null}
+            <p className="warning">{`Cloud editing pauses at $${budget.pauseAtUsd}. The $${budget.budgetUsd} project budget keeps $2 unused. Local dictation stays available.`}</p>
+          </>
+        ) : (
+          <p className="warning">
+            The spend ledger is unavailable. Cloud editing stays off. Accounting was not reset.
+          </p>
+        )}
       </article>
       <article className="card">
         <h2>Excluded apps</h2>
@@ -445,6 +556,78 @@ function Privacy({ client }: { client: DesktopClient }) {
       </article>
     </>
   );
+}
+
+async function chooseMode(
+  client: DesktopClient,
+  mode: WritingMode,
+  onStatus: (status: PublicStatus) => void,
+) {
+  const result = await client.setWritingMode({ mode });
+  if (!result.code) {
+    onStatus(await client.getStatus());
+  }
+}
+
+function previewCopy(result: WritingPreview): string {
+  if (result.writes !== 0 || result.liveAi) {
+    return "This preview was refused. Nothing is inserted automatically.";
+  }
+  if (result.code) {
+    return "The writing engine is unavailable. Nothing is inserted automatically. This is not live AI.";
+  }
+  if (result.suppressed || !result.candidate) {
+    const reason = result.widerUse ? "" : " Not available for wider use.";
+    return `Original kept. ${result.original}.${reason} Nothing is inserted automatically. This is not live AI.`;
+  }
+  const flags = result.flags.length > 0 ? ` Flags: ${result.flags.join(", ")}.` : "";
+  const gate = result.widerUse ? "" : " Not available for wider use.";
+  return `Original: ${result.original} Candidate: ${result.candidate}.${flags}${gate} Nothing is inserted automatically. This is not live AI.`;
+}
+
+function dictionaryMessage(code: string): string {
+  switch (code) {
+    case "DICTIONARY_DUPLICATE":
+      return "That phrase already exists.";
+    case "DICTIONARY_EMPTY":
+      return "Enter a whole phrase and a replacement.";
+    case "DICTIONARY_MISSING":
+      return "That phrase is not in the dictionary.";
+    case "DICTIONARY_UNAVAILABLE":
+      return "The dictionary is unavailable on this Mac.";
+    case "DICTIONARY_REJECTED":
+      return "That phrase cannot be saved.";
+    default:
+      return "The dictionary could not be changed.";
+  }
+}
+
+function modeLabel(mode: WritingMode): string {
+  switch (mode) {
+    case "clean":
+      return "Clean";
+    case "professional":
+      return "Professional";
+    case "translate":
+      return "Translate";
+    case "developer":
+      return "Developer";
+    default:
+      return "Raw";
+  }
+}
+
+function describeReadiness(status: PublicStatus): { tag: string; title: string } {
+  if (status.microphone !== "granted") {
+    return { tag: "Microphone off", title: "Recording stays closed" };
+  }
+  if (status.model !== "ready") {
+    return { tag: "Model not installed", title: "Dictation needs a local model" };
+  }
+  if (status.target === "secure" || status.target === "excluded") {
+    return { tag: "Recording closed", title: "This destination is blocked" };
+  }
+  return { tag: "Ready on this Mac", title: "Ready to dictate" };
 }
 
 function formatUsd(micro: number): string {
@@ -524,18 +707,30 @@ function Dictation({
 }
 
 export function RecorderCapsule({ status }: { status: PublicStatus | null }) {
-  const label =
-    status?.state === "recording"
-      ? "Recording"
-      : status?.state === "decoding"
-        ? "Processing"
-        : "Ready";
   return (
     <div className="capsule" role="status">
-      <span>{label}</span>
-      {status?.state === "recording" ? <span className="timer">00:00</span> : null}
+      <span>{capsuleLabel(status)}</span>
     </div>
   );
+}
+
+function capsuleLabel(status: PublicStatus | null): string {
+  if (status?.state === "recording") {
+    return "Recording";
+  }
+  if (status?.state === "decoding") {
+    return "Processing";
+  }
+  if (status?.state === "reviewing") {
+    return "Review";
+  }
+  if (status?.state === "committing") {
+    return "Saving";
+  }
+  if (!status || status.microphone !== "granted" || status.model !== "ready") {
+    return "Unavailable";
+  }
+  return "Idle";
 }
 
 function Review({ client }: { client: DesktopClient }) {

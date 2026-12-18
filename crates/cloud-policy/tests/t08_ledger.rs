@@ -2,7 +2,7 @@ use std::sync::{Arc, Barrier};
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use cloud_policy::{Ledger, Reservation, PAUSE_MICRO_USD};
+use cloud_policy::{billing_month, Ledger, LedgerError, Reservation, PAUSE_MICRO_USD};
 
 fn path(label: &str) -> std::path::PathBuf {
     let tick = SystemTime::now()
@@ -72,4 +72,36 @@ fn settlement_counts_once_and_stays_in_the_original_month() {
     assert_eq!(ledger.committed_micro("2026-12").unwrap(), 4_000);
     assert_eq!(ledger.committed_micro("2027-01").unwrap(), 0);
     assert_eq!(ledger.month_of("late").unwrap(), "2026-12");
+}
+
+#[test]
+fn account_splits_settled_pending_and_uncertain() {
+    let file = path("account");
+    let ledger = Ledger::open(&file).unwrap();
+    ledger.reserve(&reservation("done", 4_000_000)).unwrap();
+    ledger.settle("done", 4_000_000).unwrap();
+    ledger.reserve(&reservation("hold", 1_000_000)).unwrap();
+    ledger.reserve(&reservation("late", 500_000)).unwrap();
+    ledger.retain("late").unwrap();
+    let account = ledger.account("2026-12").unwrap();
+    assert_eq!(account.settled_micro, 4_000_000);
+    assert_eq!(account.pending_micro, 1_500_000);
+    assert_eq!(Ledger::warning_usd(5_500_000), Some(5));
+    assert_eq!(Ledger::warning_usd(7_000_000), Some(7));
+}
+
+#[test]
+fn a_corrupt_ledger_is_not_replaced() {
+    let file = path("corrupt");
+    std::fs::write(&file, b"not a database").unwrap();
+    assert!(matches!(Ledger::open(&file), Err(LedgerError::Unavailable)));
+    assert_eq!(std::fs::read(&file).unwrap(), b"not a database");
+}
+
+#[test]
+fn billing_month_uses_utc() {
+    assert_eq!(billing_month(0), "1970-01");
+    assert_eq!(billing_month(1_000), "1970-01");
+    assert_eq!(billing_month(1_767_225_600_000), "2026-01");
+    assert_eq!(billing_month(1_797_465_600_000), "2026-12");
 }

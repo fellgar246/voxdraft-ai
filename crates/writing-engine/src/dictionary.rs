@@ -12,11 +12,16 @@ pub enum DictionaryError {
     Duplicate,
     Missing,
     Unavailable,
+    Rejected,
 }
 
 impl Dictionary {
     pub fn open(path: &Path) -> Result<Self, DictionaryError> {
-        let text = fs::read_to_string(path).unwrap_or_default();
+        let text = match fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(_) => return Err(DictionaryError::Unavailable),
+        };
         let mut dictionary = Self::default();
         for line in text.lines() {
             if line.is_empty() {
@@ -84,6 +89,10 @@ impl Dictionary {
 }
 
 /// Replaces contiguous whole tokens. A mapping never edits the inside of a longer word.
+pub fn apply_dictionary(text: &str, dictionary: &Dictionary) -> String {
+    apply_terms(text, dictionary)
+}
+
 pub(crate) fn apply_terms(text: &str, dictionary: &Dictionary) -> String {
     let mut tokens: Vec<String> = text.split_whitespace().map(str::to_string).collect();
     let mut entries = dictionary.entries.clone();
@@ -110,7 +119,8 @@ pub(crate) fn apply_terms(text: &str, dictionary: &Dictionary) -> String {
 }
 
 fn normalize_phrase(phrase: &str) -> Result<String, DictionaryError> {
-    let words: Vec<String> = phrase
+    let trimmed = acceptable_term(phrase)?;
+    let words: Vec<String> = trimmed
         .split_whitespace()
         .map(|word| word.to_ascii_lowercase())
         .collect();
@@ -121,12 +131,18 @@ fn normalize_phrase(phrase: &str) -> Result<String, DictionaryError> {
 }
 
 fn require_text(value: &str) -> Result<String, DictionaryError> {
+    acceptable_term(value)
+}
+
+fn acceptable_term(value: &str) -> Result<String, DictionaryError> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
-        Err(DictionaryError::Empty)
-    } else {
-        Ok(trimmed.to_string())
+        return Err(DictionaryError::Empty);
     }
+    if trimmed.chars().count() > 120 || trimmed.chars().any(char::is_control) {
+        return Err(DictionaryError::Rejected);
+    }
+    Ok(trimmed.to_string())
 }
 
 fn token_key(token: &str) -> String {

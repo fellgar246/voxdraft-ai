@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { App, RecorderCapsule } from "./App";
-import type { DesktopClient, PublicStatus } from "./types";
+import type { Budget, DesktopClient, PublicStatus } from "./types";
 
 const SENTINEL = "SECRET_TRANSCRIPT";
 
@@ -20,7 +20,31 @@ function status(overrides: Partial<PublicStatus> = {}): PublicStatus {
     target: "eligible",
     shortcut: "alt+space",
     language: "es",
+    writingMode: "raw",
+    widerUse: true,
+    liveAi: false,
+    professional: false,
+    translate: false,
+    developer: false,
+    model: "unavailable",
+    cloud: "disabled",
     message: "Hold the shortcut to dictate on this Mac.",
+    ...overrides,
+  };
+}
+
+function budget(overrides: Partial<Budget> = {}): Budget {
+  return {
+    available: true,
+    month: "2026-12",
+    settledMicroUsd: 0,
+    reservedMicroUsd: 0,
+    remainingMicroUsd: 8_000_000,
+    pauseAtUsd: 8,
+    budgetUsd: 10,
+    warningUsd: null,
+    cloud: "disabled",
+    paidCalls: "disabled",
     ...overrides,
   };
 }
@@ -38,22 +62,32 @@ function client(overrides: Partial<DesktopClient> = {}): DesktopClient {
       message: "No pinned model file is on this Mac. Nothing was downloaded.",
     })),
     resolveReview: vi.fn(async () => ({ result: "discarded" })),
-    getBudget: vi.fn(async () => ({
-      month: "utc",
-      settledMicroUsd: 0,
-      reservedMicroUsd: 0,
-      pauseAtUsd: 8,
-      budgetUsd: 10,
-      paidCalls: "disabled" as const,
-    })),
+    getBudget: vi.fn(async () => budget()),
     setCloudConsent: vi.fn(async () => ({
       code: "CLOUD_DISABLED",
       message: "Paid calls are disabled. Local dictation stays available.",
     })),
-    previewClean: vi.fn(async (input: { original: string }) => ({
+    previewWriting: vi.fn(async (input: { original: string }) => ({
       original: input.original,
       flags: [],
       suppressed: true,
+      enabled: false,
+      widerUse: false,
+      writes: 0,
+      liveAi: false,
+    })),
+    setWritingMode: vi.fn(async () => ({})),
+    setWritingSwitch: vi.fn(async () => ({})),
+    listDictionary: vi.fn(async () => ({ entries: [] })),
+    addDictionaryEntry: vi.fn(async () => ({ entries: [] })),
+    editDictionaryEntry: vi.fn(async () => ({ entries: [] })),
+    removeDictionaryEntry: vi.fn(async () => ({ entries: [] })),
+    previewDictionary: vi.fn(async (input: { original: string }) => ({
+      raw: input.original,
+      developer: input.original,
+      writes: 0,
+      widerUse: false,
+      liveAi: false,
     })),
     ...overrides,
   };
@@ -106,6 +140,7 @@ describe("desktop shell", () => {
       fireEvent.click(screen.getByRole("button", { name: "Start local preview" }));
       expect(desktop.startLocalPreview).not.toHaveBeenCalled();
       expect(screen.getByRole("status").textContent).toContain(current.message);
+      expect(screen.queryByRole("heading", { name: "Ready to dictate" })).toBeNull();
       unmount();
     }
   });
@@ -202,14 +237,14 @@ describe("desktop shell", () => {
 
   it("shows spend and keeps local dictation when cloud consent is refused", async () => {
     const desktop = client({
-      getBudget: vi.fn(async () => ({
-        month: "2026-12",
+      getBudget: vi.fn(async () =>
+      budget({
         settledMicroUsd: 7_990_000,
         reservedMicroUsd: 10_000,
-        pauseAtUsd: 8,
-        budgetUsd: 10,
-        paidCalls: "disabled" as const,
-      })),
+        remainingMicroUsd: 0,
+        warningUsd: 7,
+      }),
+    ),
     });
     render(<App client={desktop} initialStatus={status()} />);
     fireEvent.click(screen.getByRole("button", { name: "Privacy & usage" }));
@@ -220,32 +255,78 @@ describe("desktop shell", () => {
     expect(desktop.setCloudConsent).toHaveBeenCalledWith({ enabled: true, policyVersion: 1 });
   });
 
-  it("adds and removes a whole-term mapping without changing raw", () => {
-    render(<App client={client()} initialStatus={status()} />);
+  it("adds and removes a whole-term mapping without changing raw", async () => {
+    const sample = "use fast api in rapidapi";
+    let entries: { phrase: string; replacement: string }[] = [];
+    const desktop = client({
+      listDictionary: vi.fn(async () => ({ entries: entries.map((entry) => ({ ...entry })) })),
+      addDictionaryEntry: vi.fn(async (input: { phrase: string; replacement: string }) => {
+        entries = [{ phrase: input.phrase, replacement: input.replacement }];
+        return { entries: entries.map((entry) => ({ ...entry })) };
+      }),
+      removeDictionaryEntry: vi.fn(async () => {
+        entries = [];
+        return { entries: [] };
+      }),
+      previewDictionary: vi.fn(async () => ({
+        raw: sample,
+        developer: entries.length > 0 ? "use FastAPI in rapidapi" : sample,
+        writes: 0,
+        widerUse: false,
+        liveAi: false,
+      })),
+    });
+    render(<App client={desktop} initialStatus={status()} />);
     fireEvent.click(screen.getByRole("button", { name: "Dictionary" }));
+    expect(await screen.findByText(`Raw: ${sample}`)).toBeTruthy();
+    expect(screen.getByText(`Developer: ${sample}`)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Add mapping" }));
-    expect(screen.getByText("Raw: use fast api in rapidapi")).toBeTruthy();
-    expect(screen.getByText("Developer: use FastAPI in rapidapi")).toBeTruthy();
+    expect(await screen.findByText("Developer: use FastAPI in rapidapi")).toBeTruthy();
+    expect(screen.getByText(`Raw: ${sample}`)).toBeTruthy();
+    expect(desktop.addDictionaryEntry).toHaveBeenCalledWith({
+      phrase: "fast api",
+      replacement: "FastAPI",
+    });
     fireEvent.click(screen.getByRole("button", { name: "Remove fast api" }));
-    expect(screen.getByText("Developer: use fast api in rapidapi")).toBeTruthy();
+    expect(await screen.findByText(`Developer: ${sample}`)).toBeTruthy();
   });
 
-  it("keeps extended modes off until a local preview", () => {
-    const desktop = client();
+  it("keeps extended modes off for wider use and does not insert", async () => {
+    const desktop = client({
+      previewWriting: vi.fn(async () => ({
+        mode: "professional",
+        original: "please review the change",
+        candidate: "Please review the change.",
+        flags: [],
+        suppressed: false,
+        enabled: true,
+        widerUse: false,
+        writes: 0,
+        liveAi: false,
+      })),
+    });
     render(<App client={desktop} initialStatus={status()} />);
     fireEvent.click(screen.getByRole("button", { name: "Writing" }));
     expect(screen.getByText(/stay off for wider use/i)).toBeTruthy();
+    expect(screen.getAllByText(/not live AI/i).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("checkbox", { name: "Professional" }));
-    expect(screen.getByText(/No commitment was added/i)).toBeTruthy();
+    expect(await screen.findByText(/Please review the change\./)).toBeTruthy();
+    expect(screen.getByText(/Nothing is inserted automatically/)).toBeTruthy();
+    expect(screen.getByText(/Not available for wider use/)).toBeTruthy();
+    expect(desktop.setWritingSwitch).toHaveBeenCalledWith({ mode: "professional", enabled: true });
     expect(desktop.resolveReview).not.toHaveBeenCalled();
   });
 
   it("keeps the original when cleanup is suppressed", async () => {
     const desktop = client({
-      previewClean: vi.fn(async (input: { original: string }) => ({
+      previewWriting: vi.fn(async (input: { original: string }) => ({
         original: input.original,
         flags: ["negation"],
         suppressed: true,
+        enabled: true,
+        widerUse: true,
+        writes: 0,
+        liveAi: false,
       })),
     });
     render(<App client={desktop} initialStatus={status()} />);
@@ -253,6 +334,33 @@ describe("desktop shell", () => {
     fireEvent.click(screen.getByRole("button", { name: "Preview local cleanup" }));
     expect(await screen.findByText(/Original kept/i)).toBeTruthy();
     expect(desktop.resolveReview).not.toHaveBeenCalled();
+  });
+
+  it("does not call dictation ready without a model", () => {
+    render(<App client={client()} initialStatus={status({ microphone: "granted" })} />);
+    expect(screen.queryByRole("heading", { name: "Ready to dictate" })).toBeNull();
+    expect(screen.getByRole("heading", { name: "Dictation needs a local model" })).toBeTruthy();
+  });
+
+  it("shows ready only when the microphone and model are available", () => {
+    render(
+      <App
+        client={client()}
+        initialStatus={status({ microphone: "granted", model: "ready" })}
+      />,
+    );
+    expect(screen.getByRole("heading", { name: "Ready to dictate" })).toBeTruthy();
+  });
+
+  it("shows an unavailable ledger without treating zero as the balance", async () => {
+    const desktop = client({
+      getBudget: vi.fn(async () => budget({ available: false, code: "LEDGER_UNAVAILABLE" })),
+    });
+    render(<App client={desktop} initialStatus={status()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Privacy & usage" }));
+    expect(await screen.findByText(/ledger is unavailable/i)).toBeTruthy();
+    expect(screen.queryByText(/\$0\.00 of \$10/)).toBeNull();
+    expect(screen.getAllByText(/Local dictation stays available/i).length).toBeGreaterThan(0);
   });
 
   it("cancels when Escape is pressed", () => {

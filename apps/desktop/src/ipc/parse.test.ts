@@ -19,4 +19,25 @@ describe("ipc fixtures", () => {
       expect(parseCommand(fixture)).toEqual({ ok: false, code: "INVALID_PAYLOAD" });
     }
   });
+
+  it("accepts a writing preview and rejects a renderer-supplied path", () => {
+    expect(
+      parseCommand({
+        v: 1,
+        requestId: "r",
+        command: "preview_writing",
+        mode: "clean",
+        original: "um",
+      }),
+    ).toEqual({ ok: true, command: "preview_writing" });
+    expect(
+      parseCommand({
+        v: 1,
+        requestId: "r",
+        command: "add_dictionary_entry",
+        phrase: "fast api",
+        path: "/tmp/dictionary.tsv",
+      }),
+    ).toEqual({ ok: false, code: "INVALID_PAYLOAD" });
+  });
 });
