@@ -134,7 +134,10 @@ fn class_of(raw: &str) -> Class {
     if is_ipc(&path) {
         return Class::Ipc;
     }
-    if path.starts_with("crates/cost-guard/") || path.starts_with("crates/cloud-policy/") {
+    if path.starts_with("crates/cost-guard/")
+        || path.starts_with("crates/cloud-policy/")
+        || path.starts_with("crates/writing-engine/")
+    {
         return Class::Billing;
     }
     if is_native(&path) {
@@ -149,19 +152,25 @@ fn class_of(raw: &str) -> Class {
     Class::Unknown
 }
 
-fn is_ipc(path: &str) -> bool {
+pub(crate) fn is_ipc(path: &str) -> bool {
     path.starts_with("crates/ipc/")
         || path.starts_with("apps/desktop/src/ipc/")
+        || path == "crates/platform-macos/src/ipc.rs"
         || path.starts_with("ipc-fixtures/")
         || path.contains("/ipc-fixtures/")
 }
 
-fn is_native(path: &str) -> bool {
+pub(crate) fn is_native(path: &str) -> bool {
     path == "Cargo.toml"
         || path == "Cargo.lock"
         || path.starts_with("apps/desktop/src-tauri/")
         || path.starts_with("apps/desktop/capabilities/")
+        || path.starts_with("crates/platform-macos/")
         || path.ends_with(".entitlements")
+}
+
+pub(crate) fn normalised_path(path: &str) -> String {
+    normalise(path)
 }
 
 fn normalise(path: &str) -> String {
@@ -258,6 +267,34 @@ mod tests {
         assert_eq!(
             classify_paths(&["crates/cost-guard/src/lib.rs"]).lanes,
             BTreeSet::from([Lane::UbuntuPortable])
+        );
+        assert_eq!(
+            classify_paths(&["crates/writing-engine/src/lib.rs"]).lanes,
+            BTreeSet::from([Lane::UbuntuPortable])
+        );
+        assert_eq!(
+            classify_paths(&["crates/cloud-policy/src/lib.rs"]).lanes,
+            BTreeSet::from([Lane::UbuntuPortable])
+        );
+    }
+
+    #[test]
+    fn platform_contract_and_adapter_ipc_select_macos() {
+        assert_eq!(
+            classify_paths(&["crates/platform-macos/src/lib.rs"]).lanes,
+            BTreeSet::from([Lane::UbuntuPortable, Lane::MacosNative])
+        );
+        assert_eq!(
+            classify_paths(&["crates/platform-macos/src/ipc.rs"]).lanes,
+            BTreeSet::from([Lane::UbuntuPortable, Lane::UbuntuUi, Lane::MacosNative])
+        );
+        assert_eq!(
+            classify_paths(&["apps/desktop/src/ipc/parse.ts"]).lanes,
+            BTreeSet::from([Lane::UbuntuPortable, Lane::UbuntuUi, Lane::MacosNative])
+        );
+        assert_eq!(
+            classify_paths(&["apps/desktop/src-tauri/src/lib.rs"]).lanes,
+            BTreeSet::from([Lane::UbuntuPortable, Lane::MacosNative])
         );
     }
 

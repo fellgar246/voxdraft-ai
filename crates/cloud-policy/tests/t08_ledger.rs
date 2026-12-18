@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Barrier};
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -5,12 +6,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use cloud_policy::{billing_month, Ledger, LedgerError, Reservation, PAUSE_MICRO_USD};
 
 fn path(label: &str) -> std::path::PathBuf {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
     let tick = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_nanos())
         .unwrap_or(0);
+    let serial = NEXT.fetch_add(1, Ordering::Relaxed);
     std::env::temp_dir().join(format!(
-        "voxdraft-ledger-{label}-{tick}-{}.sqlite",
+        "voxdraft-ledger-{label}-{tick}-{serial}-{}.sqlite",
         std::process::id()
     ))
 }

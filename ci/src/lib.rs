@@ -10,6 +10,7 @@ mod classify;
 mod diff;
 #[cfg(test)]
 mod foundation;
+mod scope;
 mod workflow;
 
 pub use aggregate::{aggregate, AggregateDecision, JobStatus, LaneReport};
@@ -18,6 +19,7 @@ pub use classify::{
     PathChange,
 };
 pub use diff::{parse_diff_z, DiffParseError};
+pub use scope::{portable_scope, PortablePackage, PortableScope};
 pub use workflow::check_workflow;
 
 pub const WORKFLOW_YML: &str = include_str!("../../.github/workflows/ci.yml");

@@ -38,4 +38,4 @@ Raw WER and technical accuracy can be scored from frozen pairs. A ten-clip Base 
 
 Cloud editing stays off. The host may read a profile name and a local foundation snapshot. It does not copy credentials, call AWS, or treat planning rates as verified. A Clean preview stays on local cleanup. A scripted cloud rewrite can reserve, send once, and keep the result in review. Frozen rewrite scores stay pending as acceptance. One critical reversal pauses the rewrite path.
 
-Continuous integration does not download speech models, call cloud APIs, sign builds, or publish artefacts. Portable speech-engine tests run with `--no-default-features`.
+Continuous integration does not download speech models, call cloud APIs, sign builds, or publish artefacts. The classifier routes the current crates, scopes the Ubuntu portable lane to the affected packages and their dependants, and keeps portable speech-engine tests on `--no-default-features`. Hosted-runner timings stay pending until ten warm runs are measured.

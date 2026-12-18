@@ -21,12 +21,14 @@ jobs:
       ubuntu_portable: ${{ steps.classify.outputs.ubuntu_portable }}
       ubuntu_ui: ${{ steps.classify.outputs.ubuntu_ui }}
       macos_native: ${{ steps.classify.outputs.macos_native }}
+      portable_scope: ${{ steps.classify.outputs.portable_scope }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - run: cargo run --quiet --locked -p voxdraft-ci -- check-workflow
       - id: classify
         env:
           BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
@@ -59,11 +61,9 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-      - run: cargo test --locked -p audio-engine -p speech-engine --no-default-features
-      - run: cargo test --locked -p cloud-policy
-      - run: cargo test --locked -p writing-engine --no-default-features
-      - run: cargo test --locked -p voice-core -p voxdraft-ci -p platform-macos
-      - run: ./ci/check-voice-core-boundary.sh
+      - env:
+          PORTABLE_SCOPE: ${{ needs.classify.outputs.portable_scope }}
+        run: ./ci/run-portable-lane.sh
 
   ubuntu_ui:
     needs: classify

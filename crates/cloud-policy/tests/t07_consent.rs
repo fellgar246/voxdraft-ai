@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use cloud_policy::{
@@ -5,12 +6,14 @@ use cloud_policy::{
 };
 
 fn temp_ledger() -> (std::path::PathBuf, Ledger) {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
     let tick = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_nanos())
         .unwrap_or(0);
+    let serial = NEXT.fetch_add(1, Ordering::Relaxed);
     let path = std::env::temp_dir().join(format!(
-        "voxdraft-policy-{tick}-{}.sqlite",
+        "voxdraft-policy-{tick}-{serial}-{}.sqlite",
         std::process::id()
     ));
     let _ = std::fs::remove_file(&path);

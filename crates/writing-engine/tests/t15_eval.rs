@@ -80,7 +80,14 @@ fn one_critical_reversal_pauses_rewriting() {
 fn a_paused_rewrite_places_zero_calls() {
     let mut consent = Consent::default();
     let revision = consent.grant(true, 1, true, false).unwrap();
-    let path = std::env::temp_dir().join(format!("voxdraft-eval-{}.sqlite", std::process::id()));
+    let path = std::env::temp_dir().join(format!(
+        "voxdraft-eval-{}-{}.sqlite",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0)
+    ));
     let _ = std::fs::remove_file(&path);
     let ledger = Ledger::open(&path).unwrap();
     let mut session = CleanSession::new(Once);

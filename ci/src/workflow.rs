@@ -29,6 +29,18 @@ pub fn check_workflow(workflow: &str) -> Result<(), String> {
         workflow.contains("if: ${{ !cancelled() }}"),
         "aggregate must ignore a cancelled run",
     )?;
+    require(
+        workflow.contains("check-workflow"),
+        "classify must check the workflow policy",
+    )?;
+    require(
+        workflow.contains("./ci/run-portable-lane.sh"),
+        "portable lane must use the scoped runner",
+    )?;
+    require(
+        workflow.contains("portable_scope"),
+        "classify must publish the portable scope",
+    )?;
 
     for job in [
         "classify:",
@@ -120,5 +132,15 @@ mod tests {
 
         let with_secret = format!("{WORKFLOW_YML}\n# secrets.EXAMPLE\n");
         assert!(check_workflow(&with_secret).is_err());
+    }
+
+    #[test]
+    fn portable_runner_keeps_native_features_off() {
+        let script = include_str!("../run-portable-lane.sh");
+        assert!(script.contains("--no-default-features"));
+        assert!(script.contains("PORTABLE_SCOPE"));
+        let lowered = script.to_ascii_lowercase();
+        assert!(!lowered.contains("aws"));
+        assert!(!lowered.contains("huggingface"));
     }
 }

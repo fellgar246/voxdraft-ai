@@ -4,7 +4,8 @@ use std::io::Write;
 use std::process::{Command, ExitCode};
 
 use voxdraft_ci::{
-    check_workflow, classify, is_allowlisted_doc, parse_diff_z, DiffInput, Lane, WORKFLOW_YML,
+    check_workflow, classify, is_allowlisted_doc, parse_diff_z, portable_scope, DiffInput, Lane,
+    PortableScope, WORKFLOW_YML,
 };
 
 fn main() -> ExitCode {
@@ -76,7 +77,18 @@ fn classify_command() -> ExitCode {
         eprintln!("docs lane expected only allowlisted documentation paths");
         return ExitCode::from(1);
     }
-    if let Err(error) = write_outputs(&classification.lanes) {
+    let scope = match portable_scope(&DiffInput {
+        changes,
+        merge_base_present: true,
+        trusted: true,
+    }) {
+        Ok(scope) => scope,
+        Err(error) => {
+            eprintln!("{error}");
+            return ExitCode::from(1);
+        }
+    };
+    if let Err(error) = write_outputs(&classification.lanes, &scope) {
         eprintln!("{error}");
         return ExitCode::from(1);
     }
@@ -118,7 +130,10 @@ fn git_stdout(args: &[&str]) -> Option<Vec<u8>> {
     }
 }
 
-fn write_outputs(selected: &std::collections::BTreeSet<Lane>) -> Result<(), String> {
+fn write_outputs(
+    selected: &std::collections::BTreeSet<Lane>,
+    scope: &PortableScope,
+) -> Result<(), String> {
     let mut body = String::new();
     for lane in [
         Lane::PathValidation,
@@ -135,6 +150,9 @@ fn write_outputs(selected: &std::collections::BTreeSet<Lane>) -> Result<(), Stri
         print!("{line}");
         body.push_str(&line);
     }
+    let scope_line = format!("portable_scope={}\n", scope.output_value());
+    print!("{scope_line}");
+    body.push_str(&scope_line);
     if let Ok(path) = env::var("GITHUB_OUTPUT") {
         let mut file = OpenOptions::new()
             .create(true)
