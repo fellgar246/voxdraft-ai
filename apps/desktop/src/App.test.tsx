@@ -60,8 +60,8 @@ function client(overrides: Partial<DesktopClient> = {}): DesktopClient {
     readReview: vi.fn(async () => ({ original: SENTINEL })),
     readPractice: vi.fn(async () => ({ original: "" })),
     installModel: vi.fn(async () => ({
-      code: "MODEL_UNPINNED",
-      message: "No pinned model file is on this Mac. Nothing was downloaded.",
+      code: "MODEL_MISSING",
+      message: "The pinned model file is not on this Mac. Nothing was downloaded.",
     })),
     resolveReview: vi.fn(async () => ({ result: "discarded" })),
     getBudget: vi.fn(async () => budget()),
@@ -240,6 +240,9 @@ describe("desktop shell", () => {
     fireEvent.click(install);
     expect(await screen.findByText(/Nothing was downloaded/i)).toBeTruthy();
     expect(desktop.installModel).toHaveBeenCalledWith({ model: "base", confirmed: true });
+    fireEvent.click(screen.getByRole("button", { name: "Use Whisper Small" }));
+    fireEvent.click(install);
+    expect(desktop.installModel).toHaveBeenCalledWith({ model: "small", confirmed: true });
   });
 
   it("keeps accept off the Enter key and marks reduced motion", () => {

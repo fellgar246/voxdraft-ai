@@ -7,10 +7,16 @@ publish.workspace = true
 rust-version.workspace = true
 description = "macOS permission, shortcut and IPC ports for VoxDraft"
 
+[features]
+default = []
+whisper = ["speech-engine/whisper"]
+
 [dependencies]
 audio-engine = { path = "../audio-engine" }
 cloud-policy = { path = "../cloud-policy" }
 serde_json = "1"
+speech-engine = { path = "../speech-engine", default-features = false }
+ureq = { version = "2.12", default-features = false, features = ["tls"] }
 voice-core = { path = "../voice-core" }
 writing-engine = { path = "../writing-engine" }
 

@@ -2,6 +2,7 @@ use std::sync::{Arc, Mutex};
 
 use voice_core::{CaptureDevice, Generation, InsertOutcome, Inserter, SessionId, WriteClaim};
 
+use crate::model::SampleSlot;
 use crate::native::{self, FocusIds, InputSink, InputStream};
 
 /// Production capture. Tests leave hardware closed and only count authorised opens.
@@ -17,14 +18,15 @@ struct DeviceState {
     failed: bool,
     sink: Arc<Mutex<InputSink>>,
     stream: Option<InputStream>,
+    samples: SampleSlot,
 }
 
 impl DeviceCapture {
-    pub fn production() -> Self {
-        Self::new(false, cfg!(target_os = "macos"))
+    pub fn production(samples: SampleSlot) -> Self {
+        Self::new(false, cfg!(target_os = "macos"), samples)
     }
 
-    pub fn new(granted: bool, hardware: bool) -> Self {
+    pub fn new(granted: bool, hardware: bool, samples: SampleSlot) -> Self {
         Self {
             inner: Arc::new(Mutex::new(DeviceState {
                 granted,
@@ -33,6 +35,7 @@ impl DeviceCapture {
                 failed: false,
                 sink: Arc::new(Mutex::new(InputSink::new(48_000, 1))),
                 stream: None,
+                samples,
             })),
         }
     }
@@ -54,6 +57,13 @@ impl DeviceCapture {
     fn close_stream(state: &mut DeviceState) {
         state.stream = None;
         if let Ok(mut sink) = state.sink.lock() {
+            if sink.overflow {
+                state.samples.store(Vec::new());
+            } else {
+                state
+                    .samples
+                    .store(normalise(&sink.frames, sink.rate, sink.channels));
+            }
             sink.frames.clear();
             sink.overflow = false;
             sink.next_index = 0;
@@ -161,6 +171,14 @@ impl Inserter for NativeInserter {
     }
 }
 
+fn normalise(frames: &[f32], rate: u32, channels: u8) -> Vec<f32> {
+    let mono = audio_engine::downmix(frames, channels);
+    let mut resampler = audio_engine::Resampler::new(rate.max(1));
+    let mut samples = resampler.push(&mono);
+    samples.extend(resampler.flush());
+    samples
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -168,7 +186,7 @@ mod tests {
 
     #[test]
     fn denied_microphone_does_not_open_the_device() {
-        let mut capture = DeviceCapture::new(false, false);
+        let mut capture = DeviceCapture::new(false, false, SampleSlot::default());
         capture.open(SessionId::new(1), Generation::new(1), 0);
         assert_eq!(capture.opens(), 0);
         capture.set_granted(true);

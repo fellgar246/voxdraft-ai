@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use cloud_policy::{billing_month, Ledger, BUDGET_MICRO_USD, PAUSE_MICRO_USD};
 use writing_engine::{
@@ -16,6 +17,7 @@ use voice_core::{
 };
 
 use crate::device::{DeviceCapture, InsertJob, NativeInserter};
+use crate::model::{host_code, ModelHost, SampleSlot, SpeechRecogniser};
 use crate::native::{self, FocusIds};
 use crate::probes::{live_snapshot, prompt_from_access, Probes, PromptState};
 use crate::shortcut::{configure_shortcut, ShortcutBook, ShortcutError};
@@ -68,7 +70,7 @@ pub struct DesktopShell<C: Clock> {
     store: LocalStore,
     writing_mode: Mode,
     switches: ModeSwitches,
-    model_ready: bool,
+    models: Option<Arc<Mutex<ModelHost>>>,
     insert_job: InsertJob,
     prompt_count: u32,
 }
@@ -86,13 +88,19 @@ impl DesktopShell<SystemClock> {
     /// `data_dir` is chosen by the host. A missing directory leaves stores closed.
     pub fn production(data_dir: Option<&Path>) -> Self {
         let (probes, microphone_prompt, accessibility_prompt, ids) = live_snapshot();
-        let capture = DeviceCapture::production();
+        let samples = SampleSlot::default();
+        let models = data_dir.map(|dir| Arc::new(Mutex::new(ModelHost::open(dir, true))));
+        let recogniser: Box<dyn Recogniser> = match &models {
+            Some(host) => Box::new(SpeechRecogniser::new(Arc::clone(host), samples.clone())),
+            None => Box::new(IdleRecogniser),
+        };
+        let capture = DeviceCapture::production(samples);
         capture.set_granted(probes.microphone == voice_core::Access::Granted);
         let insert_job = InsertJob::production();
         let mut shell = Self::assemble(
             SystemClock,
             probes,
-            Box::new(IdleRecogniser),
+            recogniser,
             CapturePort::Device(capture.clone()),
             Box::new(capture),
             Box::new(NativeInserter::new(insert_job.clone())),
@@ -100,6 +108,7 @@ impl DesktopShell<SystemClock> {
             true,
             insert_job,
         );
+        shell.models = models;
         shell.microphone_prompt = microphone_prompt;
         shell.accessibility_prompt = accessibility_prompt;
         shell.focus_window = ids.window;
@@ -117,7 +126,7 @@ impl DesktopShell<FakeClock> {
     pub fn test_at(probes: Probes, data_dir: &Path) -> (Self, ManualRecogniser) {
         let capture = MemoryCapture::new();
         let recogniser = ManualRecogniser::new();
-        let shell = Self::assemble(
+        let mut shell = Self::assemble(
             FakeClock::new(1_000),
             probes,
             Box::new(recogniser.clone()),
@@ -128,6 +137,7 @@ impl DesktopShell<FakeClock> {
             false,
             InsertJob::default(),
         );
+        shell.models = Some(Arc::new(Mutex::new(ModelHost::open(data_dir, false))));
         (shell, recogniser)
     }
 }
@@ -162,7 +172,7 @@ impl<C: Clock> DesktopShell<C> {
             store: open_store(data_dir),
             writing_mode: Mode::Raw,
             switches: ModeSwitches::default(),
-            model_ready: false,
+            models: None,
             insert_job,
             prompt_count: 0,
         }
@@ -437,7 +447,26 @@ impl<C: Clock> DesktopShell<C> {
     }
 
     pub fn model_ready(&self) -> bool {
-        self.model_ready
+        self.models
+            .as_ref()
+            .and_then(|host| host.lock().ok())
+            .is_some_and(|host| host.ready())
+    }
+
+    pub fn install_model(&mut self, model: &str, consent: bool) -> Result<(), &'static str> {
+        if !consent {
+            return Err("CONSENT_REQUIRED");
+        }
+        let Some(host) = &self.models else {
+            return Err("MODEL_MISSING");
+        };
+        let Ok(mut host) = host.lock() else {
+            return Err("MODEL_LOAD");
+        };
+        let Some(model) = speech_engine::ModelId::parse(model) else {
+            return Err("INVALID_PAYLOAD");
+        };
+        host.install(model, true).map_err(host_code)
     }
 
     pub fn set_writing_mode(&mut self, mode: Mode) {

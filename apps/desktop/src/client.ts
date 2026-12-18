@@ -190,8 +190,8 @@ export function createClosedClient(): DesktopClient {
     },
     async installModel() {
       return {
-        code: "MODEL_UNPINNED",
-        message: "No pinned model file is on this Mac. Nothing was downloaded.",
+        code: "MODEL_MISSING",
+        message: "The pinned model file is not on this Mac. Nothing was downloaded.",
       };
     },
     async resolveReview() {

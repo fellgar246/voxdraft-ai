@@ -6,6 +6,7 @@
 mod classify;
 mod device;
 mod ipc;
+mod model;
 mod native;
 mod probes;
 mod shell;

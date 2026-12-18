@@ -93,7 +93,7 @@ fn dispatch<C: Clock>(
             status(shell)
         }
         "set_cloud_consent" => error("CLOUD_DISABLED"),
-        "install_model" => install_model(native, object),
+        "install_model" => install_model(shell, native, object),
         "read_practice" => read_practice(shell, native),
         "get_budget" => budget(shell, native),
         "resolve_review" => resolve_review(shell, native, object),
@@ -217,7 +217,11 @@ fn read_review<C: Clock>(
     }
 }
 
-fn install_model(native: WindowRole, object: &Map<String, Value>) -> String {
+fn install_model<C: Clock>(
+    shell: &mut DesktopShell<C>,
+    native: WindowRole,
+    object: &Map<String, Value>,
+) -> String {
     if native != WindowRole::Main {
         return error("PERMISSION_DENIED");
     }
@@ -230,9 +234,10 @@ fn install_model(native: WindowRole, object: &Map<String, Value>) -> String {
     if model != "base" && model != "small" {
         return error("INVALID_PAYLOAD");
     }
-    // Digests for the published weights are not pinned in this build, so the
-    // shell refuses the file instead of downloading or activating it.
-    error("MODEL_UNPINNED")
+    match shell.install_model(model, true) {
+        Ok(()) => status(shell),
+        Err(code) => error(code),
+    }
 }
 
 fn read_practice<C: Clock>(shell: &DesktopShell<C>, native: WindowRole) -> String {
@@ -730,13 +735,31 @@ mod tests {
             r#"{"v":1,"requestId":"model-1","command":"install_model","model":"base"}"#,
         );
         assert!(missing.contains("CONSENT_REQUIRED"));
-        let unpinned = handle_json(
+        let missing = handle_json(
             &mut shell,
             WindowRole::Main,
             r#"{"v":1,"requestId":"model-2","command":"install_model","model":"base","confirmed":true}"#,
         );
-        assert!(unpinned.contains("MODEL_UNPINNED"));
-        assert!(!unpinned.contains("http"));
+        assert!(missing.contains("MODEL_MISSING"));
+        assert!(!missing.contains("http"));
+        let overlay = handle_json(
+            &mut shell,
+            WindowRole::Overlay,
+            r#"{"v":1,"requestId":"model-3","command":"install_model","model":"small","confirmed":true}"#,
+        );
+        assert!(overlay.contains("PERMISSION_DENIED"));
+        let path = handle_json(
+            &mut shell,
+            WindowRole::Main,
+            r#"{"v":1,"requestId":"model-4","command":"install_model","model":"base","confirmed":true,"path":"/tmp/ggml-base.bin"}"#,
+        );
+        assert!(path.contains("INVALID_PAYLOAD"));
+        let status = handle_json(
+            &mut shell,
+            WindowRole::Main,
+            r#"{"v":1,"requestId":"model-5","command":"get_status"}"#,
+        );
+        assert!(status.contains("\"model\":\"unavailable\""));
     }
 
     #[test]

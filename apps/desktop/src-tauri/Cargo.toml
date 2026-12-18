@@ -15,7 +15,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-platform-macos = { path = "../../../crates/platform-macos" }
+platform-macos = { path = "../../../crates/platform-macos", features = ["whisper"] }
 serde_json = "1"
 tauri = { version = "2", features = [] }
 voice-core = { path = "../../../crates/voice-core" }

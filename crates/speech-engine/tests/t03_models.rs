@@ -124,9 +124,28 @@ fn timings_stay_separate_and_the_pilot_is_not_claimed() {
     });
     assert_ne!(pilot.base, pilot.small);
     let (source, size, destination) = speech_engine::catalogue_label(ModelId::Base);
-    assert_eq!(source, "Local file you choose");
-    assert_eq!(size, "142 MB");
-    assert_eq!(destination, "models/base");
+    assert_eq!(source, "https://huggingface.co/ggerganov/whisper.cpp");
+    assert_eq!(size, "148 MB");
+    assert_eq!(destination, "models/ggml-base.bin");
+}
+
+#[test]
+fn published_pins_match_the_recorded_files() {
+    let pins = speech_engine::published_pins();
+    let base = pins.get(&ModelId::Base).copied().expect("base pin");
+    let small = pins.get(&ModelId::Small).copied().expect("small pin");
+    assert_eq!(base.size, speech_engine::BASE_BYTES);
+    assert_eq!(small.size, speech_engine::SMALL_BYTES);
+    assert_eq!(
+        speech_engine::digest_hex(&base.digest),
+        "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe"
+    );
+    assert_eq!(
+        speech_engine::digest_hex(&small.digest),
+        "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b"
+    );
+    assert_eq!(speech_engine::source_file(ModelId::Base), "ggml-base.bin");
+    assert!(speech_engine::source_url(ModelId::Small).starts_with("https://huggingface.co/"));
 }
 
 #[test]

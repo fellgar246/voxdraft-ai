@@ -139,6 +139,27 @@ impl<M: LocalModel> Installer<M> {
         self.active
     }
 
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// Reloads a previously activated file when its digest still matches the pin.
+    pub fn reopen(&mut self, model: ModelId) -> Result<(), InstallError> {
+        let Some(pin) = self.pins.get(&model).copied() else {
+            return Err(InstallError::Unpinned);
+        };
+        let path = self.root.join(model.file_name());
+        let bytes = fs::read(&path).map_err(|_| InstallError::Missing)?;
+        if bytes.len() as u64 != pin.size || sha256(&bytes) != pin.digest {
+            return Err(InstallError::DigestMismatch);
+        }
+        self.model
+            .load(model, &bytes)
+            .map_err(|_| InstallError::LoadFailed)?;
+        self.active = Some(model);
+        Ok(())
+    }
+
     pub fn languages(&self) -> &[Language] {
         &self.languages
     }
@@ -262,8 +283,16 @@ impl<M: LocalModel> Installer<M> {
 
 pub fn catalogue_label(model: ModelId) -> (&'static str, &'static str, &'static str) {
     match model {
-        ModelId::Base => ("Local file you choose", "142 MB", "models/base"),
-        ModelId::Small => ("Local file you choose", "466 MB", "models/small"),
+        ModelId::Base => (
+            "https://huggingface.co/ggerganov/whisper.cpp",
+            "148 MB",
+            "models/ggml-base.bin",
+        ),
+        ModelId::Small => (
+            "https://huggingface.co/ggerganov/whisper.cpp",
+            "488 MB",
+            "models/ggml-small.bin",
+        ),
     }
 }
 

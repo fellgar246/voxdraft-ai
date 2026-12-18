@@ -135,7 +135,7 @@ function Screen({
     return <DictionaryScreen client={client} />;
   }
   if (destination === "models") {
-    return <Models client={client} status={status} />;
+    return <Models client={client} status={status} onStatus={onStatus} />;
   }
   if (destination === "privacy") {
     return <Privacy client={client} />;
@@ -216,12 +216,33 @@ function PracticeField({ client, state }: { client: DesktopClient; state: Public
   );
 }
 
-function Models({ client, status }: { client: DesktopClient; status: PublicStatus }) {
+function Models({
+  client,
+  status,
+  onStatus,
+}: {
+  client: DesktopClient;
+  status: PublicStatus;
+  onStatus: (status: PublicStatus) => void;
+}) {
   const [consent, setConsent] = useState(false);
+  const [selected, setSelected] = useState<"base" | "small">("base");
   const [notice, setNotice] = useState<string | null>(null);
   const catalogue = [
-    ["base", "Whisper Base", "142 MB", "models/base"],
-    ["small", "Whisper Small", "466 MB", "models/small"],
+    [
+      "base",
+      "Whisper Base",
+      "148 MB",
+      "models/ggml-base.bin",
+      "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe",
+    ],
+    [
+      "small",
+      "Whisper Small",
+      "488 MB",
+      "models/ggml-small.bin",
+      "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
+    ],
   ] as const;
   return (
     <>
@@ -231,11 +252,21 @@ function Models({ client, status }: { client: DesktopClient; status: PublicStatu
           ? "A local model is active."
           : "No local model is installed. Recognition stays unavailable until a verified file is activated."}
       </p>
-      {catalogue.map(([id, name, size, destination]) => (
+      {catalogue.map(([id, name, size, destination, digest]) => (
         <article className="card" key={id}>
           <h2>{name}</h2>
-          <p>Source: local file you choose. Size: {size}. Destination: {destination}.</p>
-          <p>Weights stay outside the app. This screen does not download them.</p>
+          <p>
+            Source: https://huggingface.co/ggerganov/whisper.cpp. Size: {size}. Destination:{" "}
+            {destination}.
+          </p>
+          <p>SHA-256: {digest}</p>
+          <p>
+            After consent, a matching local file is activated. If that file is missing, only this
+            pinned object is downloaded.
+          </p>
+          <button type="button" aria-pressed={selected === id} onClick={() => setSelected(id)}>
+            Use {name}
+          </button>
         </article>
       ))}
       <label>
@@ -253,8 +284,13 @@ function Models({ client, status }: { client: DesktopClient; status: PublicStatu
           if (!consent) {
             return;
           }
-          void client.installModel({ model: "base", confirmed: true }).then((result) => {
-            setNotice(result.message ?? "The model was not installed.");
+          void client.installModel({ model: selected, confirmed: true }).then(async (result) => {
+            if (result.code) {
+              setNotice(result.message ?? installMessage(result.code));
+              return;
+            }
+            setNotice("The verified model is active.");
+            onStatus(await client.getStatus());
           });
         }}
       >
@@ -263,6 +299,23 @@ function Models({ client, status }: { client: DesktopClient; status: PublicStatu
       {notice ? <p className="warning">{notice}</p> : null}
     </>
   );
+}
+
+function installMessage(code: string): string {
+  switch (code) {
+    case "MODEL_MISSING":
+      return "The pinned model file is not on this Mac. Nothing was downloaded.";
+    case "MODEL_DIGEST":
+      return "The file did not match the pinned digest. The previous model was kept.";
+    case "MODEL_DOWNLOAD":
+      return "The pinned file could not be downloaded. Nothing was activated.";
+    case "MODEL_LOAD":
+      return "The verified file could not be loaded. The previous model was kept.";
+    case "CONSENT_REQUIRED":
+      return "Install needs explicit consent.";
+    default:
+      return "The model was not installed.";
+  }
 }
 
 const SAMPLE = "use fast api in rapidapi";

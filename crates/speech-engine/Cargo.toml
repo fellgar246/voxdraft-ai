@@ -9,6 +9,8 @@ description = "Local model install and replaceable recognition adapter"
 
 [features]
 default = []
+whisper = ["dep:whisper-rs"]
 
 [dependencies]
 audio-engine = { path = "../audio-engine" }
+whisper-rs = { version = "0.16.0", optional = true, features = ["metal"] }
