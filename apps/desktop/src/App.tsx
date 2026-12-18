@@ -9,7 +9,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
-import type { DesktopClient, DestinationId, PublicStatus, ShellView } from "./types";
+import type { Budget, DesktopClient, DestinationId, PublicStatus, ShellView } from "./types";
 import { destinations } from "./types";
 
 const icons: Record<DestinationId, LucideIcon> = {
@@ -155,28 +155,7 @@ function Screen({
     return <Models client={client} />;
   }
   if (destination === "privacy") {
-    return (
-      <>
-        <h1>Privacy & usage</h1>
-        <article className="card">
-          <h2>Cloud editing</h2>
-          <p>Off by default. This build does not send text anywhere.</p>
-        </article>
-        <article className="card">
-          <h2>Speech history</h2>
-          <p>Off. Audio and transcripts stay in memory for the current attempt.</p>
-        </article>
-        <article className="card">
-          <h2>Estimated spend</h2>
-          <p>$0.00 of $10.</p>
-          <p className="warning">Dictation pauses at $8 so $2 of the monthly budget stays unused.</p>
-        </article>
-        <article className="card">
-          <h2>Excluded apps</h2>
-          <p>Secure fields and apps on this list never open the microphone.</p>
-        </article>
-      </>
-    );
+    return <Privacy client={client} />;
   }
   return <HomeScreen status={status} client={client} onStatus={onStatus} onNavigate={onNavigate} />;
 }
@@ -290,6 +269,60 @@ function Models({ client }: { client: DesktopClient }) {
       {notice ? <p className="warning">{notice}</p> : null}
     </>
   );
+}
+
+function Privacy({ client }: { client: DesktopClient }) {
+  const [budget, setBudget] = useState<Budget | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  useEffect(() => {
+    void client.getBudget().then(setBudget);
+  }, [client]);
+  const settled = budget?.settledMicroUsd ?? 0;
+  const reserved = budget?.reservedMicroUsd ?? 0;
+  return (
+    <>
+      <h1>Privacy & usage</h1>
+      <article className="card">
+        <h2>Cloud editing</h2>
+        <p>
+          Off by default. A later opt-in would send only the final transcript to US East (N.
+          Virginia). Paid calls are disabled in this build.
+        </p>
+        <p>Local dictation stays available.</p>
+        <button
+          type="button"
+          onClick={() => {
+            void client.setCloudConsent({ enabled: true, policyVersion: 1 }).then((result) => {
+              setNotice(result.message ?? "Cloud editing stayed off.");
+            });
+          }}
+        >
+          Review cloud consent
+        </button>
+        {notice ? <p className="warning">{notice}</p> : null}
+      </article>
+      <article className="card">
+        <h2>Speech history</h2>
+        <p>Off. Audio and transcripts stay in memory for the current attempt.</p>
+      </article>
+      <article className="card">
+        <h2>Estimated spend</h2>
+        <p>{`${formatUsd(settled + reserved)} of $${budget?.budgetUsd ?? 10}. Reserved ${formatUsd(reserved)}.`}</p>
+        <p className="warning">{`Cloud editing pauses at $${budget?.pauseAtUsd ?? 8}. The $${budget?.budgetUsd ?? 10} project budget keeps $2 unused. Local dictation stays available.`}</p>
+      </article>
+      <article className="card">
+        <h2>Excluded apps</h2>
+        <p>Secure fields and apps on this list never open the microphone.</p>
+      </article>
+    </>
+  );
+}
+
+function formatUsd(micro: number): string {
+  const cents = Math.round(micro / 10_000);
+  const whole = Math.trunc(cents / 100);
+  const fraction = String(Math.abs(cents % 100)).padStart(2, "0");
+  return `$${whole}.${fraction}`;
 }
 
 function useReducedMotion(): boolean {

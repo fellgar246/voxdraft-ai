@@ -60,6 +60,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - run: cargo test --locked -p audio-engine -p speech-engine --no-default-features
+      - run: cargo test --locked -p cloud-policy
       - run: cargo test --locked -p voice-core -p voxdraft-ci -p platform-macos
       - run: ./ci/check-voice-core-boundary.sh
 

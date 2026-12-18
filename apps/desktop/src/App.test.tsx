@@ -38,6 +38,18 @@ function client(overrides: Partial<DesktopClient> = {}): DesktopClient {
       message: "No pinned model file is on this Mac. Nothing was downloaded.",
     })),
     resolveReview: vi.fn(async () => ({ result: "discarded" })),
+    getBudget: vi.fn(async () => ({
+      month: "utc",
+      settledMicroUsd: 0,
+      reservedMicroUsd: 0,
+      pauseAtUsd: 8,
+      budgetUsd: 10,
+      paidCalls: "disabled" as const,
+    })),
+    setCloudConsent: vi.fn(async () => ({
+      code: "CLOUD_DISABLED",
+      message: "Paid calls are disabled. Local dictation stays available.",
+    })),
     ...overrides,
   };
 }
@@ -181,6 +193,26 @@ describe("desktop shell", () => {
     expect(desktop.resolveReview).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Copy" }));
     expect(desktop.resolveReview).toHaveBeenCalledWith({ action: "copy" });
+  });
+
+  it("shows spend and keeps local dictation when cloud consent is refused", async () => {
+    const desktop = client({
+      getBudget: vi.fn(async () => ({
+        month: "2026-12",
+        settledMicroUsd: 7_990_000,
+        reservedMicroUsd: 10_000,
+        pauseAtUsd: 8,
+        budgetUsd: 10,
+        paidCalls: "disabled" as const,
+      })),
+    });
+    render(<App client={desktop} initialStatus={status()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Privacy & usage" }));
+    expect(await screen.findByText(/\$8\.00 of \$10/)).toBeTruthy();
+    expect(screen.getAllByText(/Local dictation stays available/i).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("button", { name: "Review cloud consent" }));
+    expect(await screen.findByText(/Paid calls are disabled/i)).toBeTruthy();
+    expect(desktop.setCloudConsent).toHaveBeenCalledWith({ enabled: true, policyVersion: 1 });
   });
 
   it("cancels when Escape is pressed", () => {

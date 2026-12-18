@@ -41,6 +41,17 @@ export interface DesktopClient {
   readPractice(): Promise<CommandResult>;
   installModel(input: { model: "base" | "small"; confirmed: boolean }): Promise<CommandResult>;
   resolveReview(input: { action: "accept" | "copy" | "discard" }): Promise<CommandResult>;
+  getBudget(): Promise<Budget>;
+  setCloudConsent(input: { enabled: boolean; policyVersion: number }): Promise<CommandResult>;
+}
+
+export interface Budget {
+  month: string;
+  settledMicroUsd: number;
+  reservedMicroUsd: number;
+  pauseAtUsd: number;
+  budgetUsd: number;
+  paidCalls: "disabled";
 }
 
 export const destinations = [

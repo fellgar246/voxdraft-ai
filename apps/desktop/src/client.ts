@@ -62,6 +62,22 @@ export function createClosedClient(): DesktopClient {
     async resolveReview() {
       return { result: "discarded" } as CommandResult;
     },
+    async getBudget() {
+      return {
+        month: "utc",
+        settledMicroUsd: 0,
+        reservedMicroUsd: 0,
+        pauseAtUsd: 8,
+        budgetUsd: 10,
+        paidCalls: "disabled" as const,
+      };
+    },
+    async setCloudConsent() {
+      return {
+        code: "CLOUD_DISABLED",
+        message: "Paid calls are disabled. Local dictation stays available.",
+      };
+    },
   };
 }
 
@@ -126,6 +142,26 @@ export function createTauriClient(): DesktopClient {
         requestId: requestId(),
         command: "resolve_review",
         action: input.action,
+      }) as Promise<CommandResult>;
+    },
+    async getBudget() {
+      const body = await dispatch({ v: 1, requestId: requestId(), command: "get_budget" });
+      return {
+        month: String(body.month ?? "utc"),
+        settledMicroUsd: Number(body.settledMicroUsd ?? 0),
+        reservedMicroUsd: Number(body.reservedMicroUsd ?? 0),
+        pauseAtUsd: Number(body.pauseAtUsd ?? 8),
+        budgetUsd: Number(body.budgetUsd ?? 10),
+        paidCalls: "disabled" as const,
+      };
+    },
+    async setCloudConsent(input) {
+      return dispatch({
+        v: 1,
+        requestId: requestId(),
+        command: "set_cloud_consent",
+        confirmed: input.enabled,
+        expectedRevision: input.policyVersion,
       }) as Promise<CommandResult>;
     },
   };
