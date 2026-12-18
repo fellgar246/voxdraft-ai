@@ -482,6 +482,7 @@ function Writing({
       <article className="card">
         <h2>Clean</h2>
         <p>Local cleanup removes fillers. A candidate is shown beside the original and is not inserted.</p>
+        <p>Cloud rewrite stays off. Local cleanup is shown.</p>
         <p>Changed negation, numbers, or identifiers stay in review.</p>
         <button type="button" onClick={() => void chooseMode(client, "clean", onStatus)}>
           Use Clean

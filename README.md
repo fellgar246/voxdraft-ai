@@ -8,7 +8,7 @@ VoxDraft is a local dictation application. macOS is the first platform. The sess
 - `crates/audio-engine` — bounded capture and 16 kHz mono resampling
 - `crates/speech-engine` — pinned Whisper Base and Small install, the whisper.cpp adapter behind the `whisper` feature, and offline Raw scoring
 - `crates/cloud-policy` — consent revisions, the local spend ledger, and an AWS foundation that stays refused until a profile and rate snapshot exist
-- `crates/writing-engine` — local cleanup and review of one candidate
+- `crates/writing-engine` — local cleanup, review of one candidate, and a gated cloud Clean path that stays off
 - `crates/platform-macos` — permission, shortcut, focus, and IPC ports
 - `apps/desktop` — React shell and Tauri host. Local writing, the dictionary, and spend figures come from Rust.
 - `ci` — diff classification for selective continuous integration
@@ -36,6 +36,6 @@ A local Raw session starts from the shortcut or a deliberate preview, closes on 
 
 Raw WER and technical accuracy can be scored from frozen pairs. A ten-clip Base versus Small comparison stays pending until those clips are recorded and decoded on this Mac, and that smoke run is not an acceptance pass.
 
-Cloud editing stays off. The host may read a profile name and a local foundation snapshot. It does not copy credentials, call AWS, or treat planning rates as verified.
+Cloud editing stays off. The host may read a profile name and a local foundation snapshot. It does not copy credentials, call AWS, or treat planning rates as verified. A Clean preview stays on local cleanup. A scripted cloud rewrite can reserve, send once, and keep the result in review.
 
 Continuous integration does not download speech models, call cloud APIs, sign builds, or publish artefacts. Portable speech-engine tests run with `--no-default-features`.

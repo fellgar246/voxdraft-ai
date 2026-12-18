@@ -1,19 +1,22 @@
 //! Clean mode compares one candidate with the original and never writes it.
 //!
 //! The default build has no cloud adapter. The `bedrock` feature still refuses
-//! a live call. Responses used in tests are supplied by the caller.
+//! a live call. Responses used in tests are supplied by the caller. A cloud
+//! Clean attempt stays behind consent, the AWS foundation, and the ledger.
 
 #![forbid(unsafe_code)]
 
 mod clean;
 mod dictionary;
 mod evaluate;
+mod gated;
 mod modes;
 mod review;
 
 pub use clean::{clean_locally, MODE_INSTRUCTIONS};
 pub use dictionary::{apply_dictionary, Dictionary, DictionaryError};
 pub use evaluate::{held_out_plan, run_frozen, FrozenCase, HeldOutPlan};
+pub use gated::{attempt_cloud_clean, CloudCleanRequest};
 pub use modes::{preview_mode, Mode, ModePreview, ModeSwitches};
 pub use review::{adds_commitment, review_candidate, Flag};
 

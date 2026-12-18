@@ -373,6 +373,7 @@ describe("desktop shell", () => {
     });
     render(<App client={desktop} initialStatus={status()} />);
     fireEvent.click(screen.getByRole("button", { name: "Writing" }));
+    expect(screen.getByText(/Cloud rewrite stays off/i)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Preview local cleanup" }));
     expect(await screen.findByText(/Original kept/i)).toBeTruthy();
     expect(desktop.resolveReview).not.toHaveBeenCalled();

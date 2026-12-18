@@ -11,5 +11,5 @@ description = "Local cleanup baseline and a disabled cloud rewrite adapter"
 default = []
 bedrock = []
 
-[dev-dependencies]
+[dependencies]
 cloud-policy = { path = "../cloud-policy" }

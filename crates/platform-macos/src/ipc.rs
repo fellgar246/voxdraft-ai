@@ -483,7 +483,8 @@ fn preview_writing<C: Clock>(
                 "enabled": preview.enabled,
                 "widerUse": preview.wider_use,
                 "writes": preview.writes,
-                "liveAi": false
+                "liveAi": false,
+                "cloudRewrite": "disabled"
             })
             .to_string()
         }
@@ -1020,6 +1021,7 @@ mod tests {
         assert!(clean.contains("\"candidate\":\"no borres user_id\""));
         assert!(clean.contains("\"writes\":0"));
         assert!(clean.contains("\"liveAi\":false"));
+        assert!(clean.contains("\"cloudRewrite\":\"disabled\""));
         assert!(clean.contains("\"widerUse\":true"));
         assert!(!clean.contains("\"flags\":[\"negation\"]"));
 
