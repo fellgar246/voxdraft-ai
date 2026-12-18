@@ -32,6 +32,7 @@ mod tests {
         assert!(manifest.contains("crates/audio-engine"));
         assert!(manifest.contains("crates/speech-engine"));
         assert!(manifest.contains("crates/cloud-policy"));
+        assert!(manifest.contains("crates/writing-engine"));
         assert!(manifest.contains("crates/platform-macos"));
         assert!(manifest.contains("apps/desktop/src-tauri"));
         assert!(manifest.contains("\"ci\""));

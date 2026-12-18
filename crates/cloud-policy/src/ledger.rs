@@ -67,6 +67,23 @@ impl Ledger {
         }
     }
 
+    /// Keeps a reserved amount after a timeout or a late revocation.
+    pub fn retain(&self, id: &str) -> Result<(), LedgerError> {
+        let changed = self
+            .conn
+            .execute(
+                "UPDATE entries SET status = 'uncertain'
+                 WHERE id = ?1 AND status = 'reserved'",
+                [id],
+            )
+            .map_err(|_| LedgerError::Unavailable)?;
+        if changed == 1 {
+            Ok(())
+        } else {
+            Err(LedgerError::Missing)
+        }
+    }
+
     pub fn release(&self, id: &str) -> Result<(), LedgerError> {
         let changed = self
             .conn
@@ -117,6 +134,7 @@ impl Ledger {
                     CASE status
                         WHEN 'settled' THEN settled
                         WHEN 'reserved' THEN reserved
+                        WHEN 'uncertain' THEN reserved
                         ELSE 0
                     END
                 ), 0) FROM entries WHERE month = ?1",

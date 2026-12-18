@@ -117,23 +117,7 @@ function Screen({
     return <Dictation client={client} status={status} onStatus={onStatus} />;
   }
   if (destination === "writing") {
-    return (
-      <>
-        <h1>Writing</h1>
-        <article className="card">
-          <h2>Raw</h2>
-          <p>Original wording stays on this Mac.</p>
-        </article>
-        <article className="card">
-          <h2>Clean</h2>
-          <p>Filler removal is off. Cloud editing is not available in this build.</p>
-        </article>
-        <article className="card">
-          <h2>Professional, translate, developer</h2>
-          <p>Extended modes arrive after the local path is verified.</p>
-        </article>
-      </>
-    );
+    return <Writing client={client} />;
   }
   if (destination === "dictionary") {
     return (
@@ -267,6 +251,46 @@ function Models({ client }: { client: DesktopClient }) {
         Install verified file
       </button>
       {notice ? <p className="warning">{notice}</p> : null}
+    </>
+  );
+}
+
+function Writing({ client }: { client: DesktopClient }) {
+  const [notice, setNotice] = useState<string | null>(null);
+  return (
+    <>
+      <h1>Writing</h1>
+      <article className="card">
+        <h2>Raw</h2>
+        <p>Original wording stays on this Mac.</p>
+      </article>
+      <article className="card">
+        <h2>Clean</h2>
+        <p>Local cleanup removes fillers. A candidate is shown beside the original and is not inserted.</p>
+        <p>Changed negation, numbers, or identifiers stay in review.</p>
+        <button
+          type="button"
+          onClick={() => {
+            void client.previewClean({ original: "um no borres user_id" }).then((result) => {
+              if (result.suppressed || !result.candidate) {
+                setNotice(`Original kept. ${result.original}`);
+                return;
+              }
+              const flags = result.flags.length > 0 ? ` Flags: ${result.flags.join(", ")}.` : "";
+              setNotice(
+                `Original: ${result.original} Candidate: ${result.candidate}.${flags} Nothing is inserted automatically.`,
+              );
+            });
+          }}
+        >
+          Preview local cleanup
+        </button>
+        {notice ? <p className="warning">{notice}</p> : null}
+      </article>
+      <article className="card">
+        <h2>Professional, translate, developer</h2>
+        <p>Extended modes arrive after the local path is verified. Paid calls stay disabled.</p>
+      </article>
     </>
   );
 }

@@ -50,6 +50,11 @@ function client(overrides: Partial<DesktopClient> = {}): DesktopClient {
       code: "CLOUD_DISABLED",
       message: "Paid calls are disabled. Local dictation stays available.",
     })),
+    previewClean: vi.fn(async (input: { original: string }) => ({
+      original: input.original,
+      flags: [],
+      suppressed: true,
+    })),
     ...overrides,
   };
 }
@@ -213,6 +218,21 @@ describe("desktop shell", () => {
     fireEvent.click(screen.getByRole("button", { name: "Review cloud consent" }));
     expect(await screen.findByText(/Paid calls are disabled/i)).toBeTruthy();
     expect(desktop.setCloudConsent).toHaveBeenCalledWith({ enabled: true, policyVersion: 1 });
+  });
+
+  it("keeps the original when cleanup is suppressed", async () => {
+    const desktop = client({
+      previewClean: vi.fn(async (input: { original: string }) => ({
+        original: input.original,
+        flags: ["negation"],
+        suppressed: true,
+      })),
+    });
+    render(<App client={desktop} initialStatus={status()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Writing" }));
+    fireEvent.click(screen.getByRole("button", { name: "Preview local cleanup" }));
+    expect(await screen.findByText(/Original kept/i)).toBeTruthy();
+    expect(desktop.resolveReview).not.toHaveBeenCalled();
   });
 
   it("cancels when Escape is pressed", () => {

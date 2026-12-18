@@ -43,7 +43,10 @@ export interface DesktopClient {
   resolveReview(input: { action: "accept" | "copy" | "discard" }): Promise<CommandResult>;
   getBudget(): Promise<Budget>;
   setCloudConsent(input: { enabled: boolean; policyVersion: number }): Promise<CommandResult>;
+  previewClean(input: { original: string }): Promise<CleanPreview>;
 }
+
+export type { CleanPreview } from "./clean";
 
 export interface Budget {
   month: string;

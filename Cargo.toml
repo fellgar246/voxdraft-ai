@@ -5,6 +5,7 @@ members = [
   "crates/audio-engine",
   "crates/speech-engine",
   "crates/cloud-policy",
+  "crates/writing-engine",
   "crates/platform-macos",
   "apps/desktop/src-tauri",
   "ci",

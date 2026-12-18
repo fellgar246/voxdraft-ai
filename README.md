@@ -8,6 +8,7 @@ VoxDraft is a local dictation application. macOS is the first platform. The sess
 - `crates/audio-engine` — bounded capture and 16 kHz mono resampling
 - `crates/speech-engine` — pinned local model install and the recogniser adapter
 - `crates/cloud-policy` — consent revisions and the local spend ledger
+- `crates/writing-engine` — local cleanup and review of one candidate
 - `crates/platform-macos` — permission, shortcut, and IPC ports
 - `apps/desktop` — React shell and Tauri host
 - `ci` — diff classification for selective continuous integration
@@ -21,6 +22,7 @@ From this directory:
 cargo test -p voice-core
 cargo test -p audio-engine -p speech-engine --no-default-features
 cargo test -p cloud-policy
+cargo test -p writing-engine --no-default-features
 cargo test -p platform-macos
 cargo tree -p voice-core
 cargo check -p voxdraft-desktop

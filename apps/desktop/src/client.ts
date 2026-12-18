@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 
+import { previewLocalClean } from "./clean";
 import type { CommandResult, DesktopClient, PublicStatus } from "./types";
 
 async function dispatch(body: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -78,6 +79,9 @@ export function createClosedClient(): DesktopClient {
         message: "Paid calls are disabled. Local dictation stays available.",
       };
     },
+    async previewClean(input) {
+      return previewLocalClean(input.original);
+    },
   };
 }
 
@@ -154,6 +158,9 @@ export function createTauriClient(): DesktopClient {
         budgetUsd: Number(body.budgetUsd ?? 10),
         paidCalls: "disabled" as const,
       };
+    },
+    async previewClean(input) {
+      return previewLocalClean(input.original);
     },
     async setCloudConsent(input) {
       return dispatch({
