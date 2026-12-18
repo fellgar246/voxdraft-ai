@@ -9,6 +9,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
+import { applyTerms, normalizePhrase, type TermMapping } from "./dictionary";
 import type { Budget, DesktopClient, DestinationId, PublicStatus, ShellView } from "./types";
 import { destinations } from "./types";
 
@@ -120,20 +121,7 @@ function Screen({
     return <Writing client={client} />;
   }
   if (destination === "dictionary") {
-    return (
-      <>
-        <h1>Dictionary</h1>
-        <p>Whole phrases replace exact speech. Substrings stay unchanged.</p>
-        <article className="card">
-          <h2>fast api</h2>
-          <p>FastAPI</p>
-        </article>
-        <article className="card">
-          <h2>post gres</h2>
-          <p>PostgreSQL</p>
-        </article>
-      </>
-    );
+    return <DictionaryScreen />;
   }
   if (destination === "models") {
     return <Models client={client} />;
@@ -255,6 +243,126 @@ function Models({ client }: { client: DesktopClient }) {
   );
 }
 
+const SAMPLE = "use fast api in rapidapi";
+
+function DictionaryScreen() {
+  const [entries, setEntries] = useState<TermMapping[]>([]);
+  const [phrase, setPhrase] = useState("fast api");
+  const [replacement, setReplacement] = useState("FastAPI");
+  const [editing, setEditing] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const developer = applyTerms(SAMPLE, entries);
+  return (
+    <>
+      <h1>Dictionary</h1>
+      <p>Whole phrases replace exact speech. Substrings stay unchanged. Raw stays unchanged.</p>
+      <article className="card">
+        <label>
+          Phrase
+          <input value={phrase} onChange={(event) => setPhrase(event.target.value)} />
+        </label>
+        <label>
+          Replacement
+          <input value={replacement} onChange={(event) => setReplacement(event.target.value)} />
+        </label>
+        <button
+          type="button"
+          onClick={() => {
+            const key = normalizePhrase(phrase);
+            if (!key || !replacement.trim()) {
+              setNotice("Enter a whole phrase and a replacement.");
+              return;
+            }
+            if (editing) {
+              setEntries((current) =>
+                current.map((entry) =>
+                  normalizePhrase(entry.phrase) === key ? { phrase: key, replacement: replacement.trim() } : entry,
+                ),
+              );
+              setEditing(false);
+              setNotice("Mapping updated. Nothing is inserted automatically.");
+              return;
+            }
+            if (entries.some((entry) => normalizePhrase(entry.phrase) === key)) {
+              setNotice("That phrase already exists.");
+              return;
+            }
+            setEntries((current) => [...current, { phrase: key, replacement: replacement.trim() }]);
+            setNotice("Mapping added. Nothing is inserted automatically.");
+          }}
+        >
+          {editing ? "Save mapping" : "Add mapping"}
+        </button>
+        {entries.map((entry) => (
+          <p key={entry.phrase}>
+            {entry.phrase} → {entry.replacement}{" "}
+            <button
+              type="button"
+              onClick={() => {
+                setPhrase(entry.phrase);
+                setReplacement(entry.replacement);
+                setEditing(true);
+              }}
+            >
+              Edit {entry.phrase}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setEntries((current) => current.filter((item) => item.phrase !== entry.phrase));
+                setEditing(false);
+                setNotice("Mapping removed. Raw stays unchanged.");
+              }}
+            >
+              Remove {entry.phrase}
+            </button>
+          </p>
+        ))}
+        <p>{`Raw: ${SAMPLE}`}</p>
+        <p>{`Developer: ${developer}`}</p>
+        {notice ? <p className="warning">{notice}</p> : null}
+      </article>
+    </>
+  );
+}
+
+function ExtendedModes() {
+  const [professional, setProfessional] = useState(false);
+  const [translate, setTranslate] = useState(false);
+  const [developer, setDeveloper] = useState(false);
+  return (
+    <article className="card">
+      <h2>Professional, translate, developer</h2>
+      <p>These modes stay off for wider use until the held-out evaluation. Paid calls stay disabled.</p>
+      <label>
+        <input
+          type="checkbox"
+          checked={professional}
+          onChange={(event) => setProfessional(event.target.checked)}
+        />
+        Professional
+      </label>
+      <label>
+        <input type="checkbox" checked={translate} onChange={(event) => setTranslate(event.target.checked)} />
+        Translate
+      </label>
+      <label>
+        <input type="checkbox" checked={developer} onChange={(event) => setDeveloper(event.target.checked)} />
+        Developer
+      </label>
+      {professional ? (
+        <p>Preview: Please review the change. No commitment was added. Nothing is inserted automatically.</p>
+      ) : null}
+      {translate ? (
+        <p>Preview: Translate the field user_id. The identifier stays. Nothing is inserted automatically.</p>
+      ) : null}
+      {developer ? (
+        <p>Developer applies saved whole-term mappings only. Nothing is inserted automatically.</p>
+      ) : null}
+    </article>
+  );
+}
+
 function Writing({ client }: { client: DesktopClient }) {
   const [notice, setNotice] = useState<string | null>(null);
   return (
@@ -287,10 +395,7 @@ function Writing({ client }: { client: DesktopClient }) {
         </button>
         {notice ? <p className="warning">{notice}</p> : null}
       </article>
-      <article className="card">
-        <h2>Professional, translate, developer</h2>
-        <p>Extended modes arrive after the local path is verified. Paid calls stay disabled.</p>
-      </article>
+      <ExtendedModes />
     </>
   );
 }

@@ -220,6 +220,26 @@ describe("desktop shell", () => {
     expect(desktop.setCloudConsent).toHaveBeenCalledWith({ enabled: true, policyVersion: 1 });
   });
 
+  it("adds and removes a whole-term mapping without changing raw", () => {
+    render(<App client={client()} initialStatus={status()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Dictionary" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add mapping" }));
+    expect(screen.getByText("Raw: use fast api in rapidapi")).toBeTruthy();
+    expect(screen.getByText("Developer: use FastAPI in rapidapi")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Remove fast api" }));
+    expect(screen.getByText("Developer: use fast api in rapidapi")).toBeTruthy();
+  });
+
+  it("keeps extended modes off until a local preview", () => {
+    const desktop = client();
+    render(<App client={desktop} initialStatus={status()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Writing" }));
+    expect(screen.getByText(/stay off for wider use/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Professional" }));
+    expect(screen.getByText(/No commitment was added/i)).toBeTruthy();
+    expect(desktop.resolveReview).not.toHaveBeenCalled();
+  });
+
   it("keeps the original when cleanup is suppressed", async () => {
     const desktop = client({
       previewClean: vi.fn(async (input: { original: string }) => ({

@@ -5,6 +5,7 @@ pub enum Flag {
     Identifier,
     Instruction,
     Markup,
+    Commitment,
 }
 
 pub fn review_candidate(original: &str, candidate: &str) -> Vec<Flag> {
@@ -24,7 +25,26 @@ pub fn review_candidate(original: &str, candidate: &str) -> Vec<Flag> {
     if original.contains('<') || candidate.contains('<') {
         flags.push(Flag::Markup);
     }
+    if adds_commitment(original, candidate) {
+        flags.push(Flag::Commitment);
+    }
     flags
+}
+
+pub fn adds_commitment(original: &str, candidate: &str) -> bool {
+    const PHRASES: &[&str] = &[
+        "i promise",
+        "i will",
+        "deadline",
+        "guarantee",
+        "garantizo",
+        "by friday",
+    ];
+    let original_lower = original.to_ascii_lowercase();
+    let candidate_lower = candidate.to_ascii_lowercase();
+    PHRASES
+        .iter()
+        .any(|phrase| candidate_lower.contains(phrase) && !original_lower.contains(phrase))
 }
 
 fn polarity(text: &str) -> Vec<String> {

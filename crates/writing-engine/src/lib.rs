@@ -6,10 +6,16 @@
 #![forbid(unsafe_code)]
 
 mod clean;
+mod dictionary;
+mod evaluate;
+mod modes;
 mod review;
 
 pub use clean::{clean_locally, MODE_INSTRUCTIONS};
-pub use review::{review_candidate, Flag};
+pub use dictionary::{Dictionary, DictionaryError};
+pub use evaluate::{held_out_plan, run_frozen, FrozenCase, HeldOutPlan};
+pub use modes::{preview_mode, Mode, ModePreview, ModeSwitches};
+pub use review::{adds_commitment, review_candidate, Flag};
 
 use std::collections::BTreeMap;
 
@@ -55,6 +61,10 @@ impl<R: Rewriter> CleanSession<R> {
 
     pub fn calls(&self) -> u32 {
         self.calls
+    }
+
+    pub fn rewriter(&self) -> &R {
+        &self.rewriter
     }
 
     /// One provider attempt. A repeated id returns the stored outcome.
