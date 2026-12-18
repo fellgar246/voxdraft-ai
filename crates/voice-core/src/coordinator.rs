@@ -170,6 +170,17 @@ impl<C: Clock> Coordinator<C> {
         }
     }
 
+    /// Applies one already finished decode. Returns false when none is waiting.
+    pub fn try_completion(&mut self) -> bool {
+        match self.completions.try_recv() {
+            Ok(transcript) => {
+                self.dispatch(DomainEvent::Final(transcript));
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
     fn dispatch(&mut self, event: DomainEvent) -> CommandOutput {
         let now_ms = self.clock.now_ms();
         let outcome = reduce(&self.state, &event, now_ms);

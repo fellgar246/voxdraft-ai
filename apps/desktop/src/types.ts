@@ -50,6 +50,7 @@ export interface DesktopClient {
   getStatus(): Promise<PublicStatus>;
   configure(input: { language: string; shortcut: string }): Promise<CommandResult>;
   startLocalPreview(): Promise<CommandResult>;
+  stopCapture(): Promise<CommandResult>;
   requestMicrophone(): Promise<CommandResult>;
   requestAccessibility(): Promise<CommandResult>;
   cancel(): Promise<CommandResult>;

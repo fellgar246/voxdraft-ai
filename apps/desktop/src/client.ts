@@ -172,6 +172,10 @@ export function createClosedClient(): DesktopClient {
     async startLocalPreview() {
       return { code: "MICROPHONE_DENIED", message: current.message };
     },
+    async stopCapture() {
+      current = { ...current, state: "idle" };
+      return {};
+    },
     async requestMicrophone() {
       return { code: "MICROPHONE_DENIED", message: current.message };
     },
@@ -271,6 +275,13 @@ export function createTauriClient(): DesktopClient {
         requestId: requestId(),
         command: "start_local_preview",
         confirmed: true,
+      }) as Promise<CommandResult>;
+    },
+    async stopCapture() {
+      return dispatch({
+        v: 1,
+        requestId: requestId(),
+        command: "stop_capture",
       }) as Promise<CommandResult>;
     },
     async requestMicrophone() {

@@ -66,6 +66,7 @@ pub fn handle_json<C: Clock>(
         return shell.remember(request_id, error("INVALID_PAYLOAD"));
     };
     shell.refresh();
+    shell.drain_decode();
     let response = dispatch(shell, native, object, command);
     shell.remember(request_id, response)
 }
@@ -181,6 +182,9 @@ fn start_preview<C: Clock>(
     if native != WindowRole::Main || object.get("confirmed").and_then(Value::as_bool) != Some(true)
     {
         return error("PERMISSION_DENIED");
+    }
+    if shell.live_session() && !shell.model_ready() {
+        return error("MODEL_UNAVAILABLE");
     }
     let output = shell.confirm_preview();
     match output {
@@ -302,6 +306,9 @@ fn public_message<C: Clock>(shell: &DesktopShell<C>) -> String {
         }
         TargetKind::Eligible if probes.accessibility == Access::Denied => {
             "Accessibility access is off. You can start a local preview.".to_string()
+        }
+        TargetKind::Eligible if !shell.model_ready() => {
+            "Dictation needs a local model.".to_string()
         }
         TargetKind::Eligible => "Hold the shortcut to dictate on this Mac.".to_string(),
     }
@@ -704,6 +711,93 @@ mod tests {
         );
         assert!(!response.contains(SENTINEL));
         assert!(response.contains("\"state\":\"reviewing\""));
+    }
+
+    #[test]
+    fn a_finished_decode_reaches_review_through_status() {
+        let (mut shell, recogniser) = DesktopShell::test(granted(TargetKind::Eligible));
+        assert_eq!(shell.hold_shortcut(), CommandOutput::Empty);
+        shell.release_shortcut();
+        recogniser.publish(SENTINEL);
+        let mut reviewing = false;
+        for attempt in 0..40 {
+            let response = handle_json(
+                &mut shell,
+                WindowRole::Main,
+                &format!(r#"{{"v":1,"requestId":"drain-{attempt}","command":"get_status"}}"#),
+            );
+            assert!(!response.contains(SENTINEL));
+            if response.contains("\"state\":\"reviewing\"") {
+                reviewing = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        assert!(reviewing);
+        let practice = handle_json(
+            &mut shell,
+            WindowRole::Main,
+            r#"{"v":1,"requestId":"drain-practice","command":"read_practice"}"#,
+        );
+        assert!(practice.contains(SENTINEL));
+        let overlay = handle_json(
+            &mut shell,
+            WindowRole::Overlay,
+            r#"{"v":1,"requestId":"drain-overlay","command":"read_review"}"#,
+        );
+        assert!(overlay.contains("PERMISSION_DENIED"));
+        assert!(!overlay.contains(SENTINEL));
+    }
+
+    #[test]
+    fn silence_leaves_practice_empty() {
+        let (mut shell, recogniser) = DesktopShell::test(granted(TargetKind::Eligible));
+        shell.hold_shortcut();
+        shell.release_shortcut();
+        recogniser.publish("");
+        for attempt in 0..40 {
+            let response = handle_json(
+                &mut shell,
+                WindowRole::Main,
+                &format!(r#"{{"v":1,"requestId":"silent-{attempt}","command":"get_status"}}"#),
+            );
+            if response.contains("\"state\":\"idle\"") {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        let practice = handle_json(
+            &mut shell,
+            WindowRole::Main,
+            r#"{"v":1,"requestId":"silent-practice","command":"read_practice"}"#,
+        );
+        assert!(practice.contains("\"original\":\"\""));
+        assert_eq!(shell.opens(), 1);
+    }
+
+    #[test]
+    fn stop_capture_from_main_releases_a_preview() {
+        let (mut shell, _) = DesktopShell::test(granted(TargetKind::Unknown));
+        let started = handle_json(
+            &mut shell,
+            WindowRole::Main,
+            include_str!("../../../ipc-fixtures/start_local_preview.json"),
+        );
+        assert!(started.contains("\"state\":\"recording\""));
+        let stopped = handle_json(
+            &mut shell,
+            WindowRole::Main,
+            r#"{"v":1,"requestId":"stop-1","command":"stop_capture"}"#,
+        );
+        assert!(
+            stopped.contains("\"state\":\"decoding\"") || stopped.contains("\"state\":\"idle\"")
+        );
+        let overlay = handle_json(
+            &mut shell,
+            WindowRole::Review,
+            r#"{"v":1,"requestId":"stop-2","command":"stop_capture"}"#,
+        );
+        assert!(overlay.contains("PERMISSION_DENIED"));
     }
 
     #[test]

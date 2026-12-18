@@ -32,4 +32,6 @@ npm --prefix apps/desktop run test:ci
 
 The desktop activates a pinned Whisper file after consent. A matching local file is used first. If that file is missing, the host may download only the pinned Hugging Face object. Weights stay outside Git.
 
+A local Raw session starts from the shortcut or a deliberate preview, closes on release, and opens review after a non-empty final. Overlay shows recording and processing without the transcript.
+
 Continuous integration does not download speech models, call cloud APIs, sign builds, or publish artefacts. Portable speech-engine tests run with `--no-default-features`.

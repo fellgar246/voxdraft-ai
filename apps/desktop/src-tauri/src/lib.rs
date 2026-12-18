@@ -1,9 +1,10 @@
 use std::sync::mpsc::{self, Sender};
 use std::sync::Mutex;
 use std::thread;
+use std::time::Duration;
 
 use platform_macos::{handle_json, listen_hotkey, window_role, DesktopShell, HotKeyEvent};
-use tauri::Manager;
+use tauri::{AppHandle, Manager};
 use voice_core::SystemClock;
 
 struct AppState {
@@ -23,6 +24,7 @@ fn dispatch(window: tauri::Window, state: tauri::State<AppState>, body: String) 
     let before = shell.shortcut().to_string();
     let response = handle_json(&mut shell, role, &body);
     let after = shell.shortcut().to_string();
+    let phase = shell.phase_name();
     drop(shell);
     if before != after {
         if let Ok(slot) = HOTKEY_TX.lock() {
@@ -31,6 +33,7 @@ fn dispatch(window: tauri::Window, state: tauri::State<AppState>, body: String) 
             }
         }
     }
+    sync_windows(window.app_handle(), phase);
     response
 }
 
@@ -48,6 +51,39 @@ fn denied() -> String {
     .to_string()
 }
 
+fn sync_windows(app: &AppHandle, phase: &str) {
+    if let Some(overlay) = app.get_webview_window("overlay") {
+        if phase == "recording" || phase == "decoding" {
+            let _ = overlay.show();
+        } else {
+            let _ = overlay.hide();
+        }
+    }
+    if let Some(review) = app.get_webview_window("review") {
+        if phase == "reviewing" {
+            let _ = review.show();
+        } else {
+            let _ = review.hide();
+        }
+    }
+}
+
+fn poll_session(app: AppHandle) {
+    loop {
+        thread::sleep(Duration::from_millis(50));
+        let Some(state) = app.try_state::<AppState>() else {
+            continue;
+        };
+        let Ok(mut shell) = state.shell.lock() else {
+            continue;
+        };
+        shell.drain_decode();
+        let phase = shell.phase_name().to_string();
+        drop(shell);
+        sync_windows(&app, &phase);
+    }
+}
+
 pub fn run() {
     tauri::Builder::default()
         .manage(AppState {
@@ -57,6 +93,9 @@ pub fn run() {
         .setup(|app| {
             if let Some(overlay) = app.get_webview_window("overlay") {
                 let _ = overlay.hide();
+            }
+            if let Some(review) = app.get_webview_window("review") {
+                let _ = review.hide();
             }
             let (tx, rx) = mpsc::channel();
             if let Ok(mut slot) = HOTKEY_TX.lock() {
@@ -86,8 +125,14 @@ pub fn run() {
                             let _ = shell.release_shortcut();
                         }
                     }
+                    shell.drain_decode();
+                    let phase = shell.phase_name().to_string();
+                    drop(shell);
+                    sync_windows(&handle, &phase);
                 }
             });
+            let poll = app.handle().clone();
+            thread::spawn(move || poll_session(poll));
             Ok(())
         })
         .run(tauri::generate_context!())

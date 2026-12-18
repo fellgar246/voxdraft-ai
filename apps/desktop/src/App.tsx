@@ -46,7 +46,20 @@ export function App({ client, view = "main", initialStatus }: AppProps) {
     if (initialStatus || view === "review") {
       return;
     }
-    void client.getStatus().then(setStatus);
+    let cancelled = false;
+    const refresh = () => {
+      void client.getStatus().then((next) => {
+        if (!cancelled) {
+          setStatus(next);
+        }
+      });
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 250);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
   }, [client, initialStatus, view]);
 
   useEffect(() => {
@@ -188,6 +201,16 @@ function HomeScreen({
           >
             Start local preview
           </button>
+          {status.state === "recording" ? (
+            <button
+              type="button"
+              onClick={() => {
+                void client.stopCapture().then(() => client.getStatus().then(onStatus));
+              }}
+            >
+              Stop capture
+            </button>
+          ) : null}
           <button type="button" onClick={() => onNavigate("dictation")}>
             Dictation settings
           </button>
@@ -751,7 +774,7 @@ function PermissionRows({
 }
 
 function canPreview(status: PublicStatus): boolean {
-  if (status.microphone === "denied") {
+  if (status.microphone === "denied" || status.model !== "ready") {
     return false;
   }
   return status.target !== "secure" && status.target !== "excluded";
@@ -839,15 +862,27 @@ function Review({ client }: { client: DesktopClient }) {
   const [original, setOriginal] = useState("");
   const [note, setNote] = useState("Loading review…");
   useEffect(() => {
-    void client.readReview().then((result) => {
-      if (result.code || result.original === undefined) {
-        setNote("Review text is unavailable in this window.");
-        setOriginal("");
-        return;
-      }
-      setOriginal(result.original);
-      setNote("Plain text only. Nothing is inserted from this build.");
-    });
+    let cancelled = false;
+    const refresh = () => {
+      void client.readReview().then((result) => {
+        if (cancelled) {
+          return;
+        }
+        if (result.code || result.original === undefined) {
+          setNote("Review text is unavailable in this window.");
+          setOriginal("");
+          return;
+        }
+        setOriginal(result.original);
+        setNote("Accept inserts once if the original field is unchanged. Otherwise copy the text.");
+      });
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 250);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
   }, [client]);
   return (
     <section className="review">

@@ -54,6 +54,7 @@ function client(overrides: Partial<DesktopClient> = {}): DesktopClient {
     getStatus: vi.fn(async () => status()),
     configure: vi.fn(async () => ({})),
     startLocalPreview: vi.fn(async () => ({})),
+    stopCapture: vi.fn(async () => ({})),
     requestMicrophone: vi.fn(async () => ({})),
     requestAccessibility: vi.fn(async () => ({})),
     cancel: vi.fn(async () => ({})),
@@ -154,6 +155,7 @@ describe("desktop shell", () => {
         client={desktop}
         initialStatus={status({
           target: "unknown",
+          model: "ready",
           message: "This destination needs a deliberate local preview.",
         })}
       />,
@@ -191,6 +193,7 @@ describe("desktop shell", () => {
         client={client()}
         initialStatus={status({
           accessibility: "denied",
+          model: "ready",
           message: "Accessibility access is off. You can start a local preview.",
         })}
       />,
@@ -367,6 +370,26 @@ describe("desktop shell", () => {
     render(<App client={client()} initialStatus={status({ microphone: "granted" })} />);
     expect(screen.queryByRole("heading", { name: "Ready to dictate" })).toBeNull();
     expect(screen.getByRole("heading", { name: "Dictation needs a local model" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Start local preview" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+  });
+
+  it("stops a deliberate preview while recording", () => {
+    const desktop = client();
+    render(
+      <App
+        client={desktop}
+        initialStatus={status({
+          microphone: "granted",
+          model: "ready",
+          state: "recording",
+        })}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Stop capture" }));
+    expect(desktop.stopCapture).toHaveBeenCalledTimes(1);
   });
 
   it("shows ready only when the microphone and model are available", () => {

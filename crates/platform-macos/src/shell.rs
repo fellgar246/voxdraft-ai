@@ -257,6 +257,9 @@ impl<C: Clock> DesktopShell<C> {
 
     pub fn hold_shortcut(&mut self) -> CommandOutput {
         self.refresh();
+        if self.live && !self.model_ready() {
+            return CommandOutput::Empty;
+        }
         let output = self
             .coordinator
             .request_start(StartIntent::Shortcut, self.gate());
@@ -265,6 +268,9 @@ impl<C: Clock> DesktopShell<C> {
 
     pub fn confirm_preview(&mut self) -> CommandOutput {
         self.refresh();
+        if self.live && !self.model_ready() {
+            return CommandOutput::Empty;
+        }
         let output = self
             .coordinator
             .request_start(StartIntent::DeliberatePreview, self.gate());
@@ -273,6 +279,22 @@ impl<C: Clock> DesktopShell<C> {
 
     pub fn release_shortcut(&mut self) -> CommandOutput {
         self.coordinator.release()
+    }
+
+    pub fn drain_decode(&mut self) {
+        while self.coordinator.try_completion() {}
+    }
+
+    pub fn phase_name(&self) -> &'static str {
+        match self.coordinator.session() {
+            Some(session) => match session.phase() {
+                voice_core::Phase::Recording => "recording",
+                voice_core::Phase::Decoding => "decoding",
+                voice_core::Phase::Reviewing | voice_core::Phase::Rewriting => "reviewing",
+                voice_core::Phase::Committing => "committing",
+            },
+            None => "idle",
+        }
     }
 
     pub fn move_focus_within_window(&mut self, field: u64) {
@@ -444,6 +466,10 @@ impl<C: Clock> DesktopShell<C> {
 
     pub fn developer_switch(&self) -> bool {
         self.switches.developer
+    }
+
+    pub fn live_session(&self) -> bool {
+        self.live
     }
 
     pub fn model_ready(&self) -> bool {
