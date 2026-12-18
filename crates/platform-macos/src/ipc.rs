@@ -402,7 +402,7 @@ fn budget<C: Clock>(shell: &mut DesktopShell<C>, native: WindowRole) -> String {
                 Some(level) => Value::from(level),
                 None => Value::Null,
             };
-            json!({
+            let mut body = json!({
                 "v": 1,
                 "available": true,
                 "month": snapshot.month,
@@ -414,18 +414,41 @@ fn budget<C: Clock>(shell: &mut DesktopShell<C>, native: WindowRole) -> String {
                 "warningUsd": warning,
                 "cloud": "disabled",
                 "paidCalls": "disabled"
-            })
-            .to_string()
+            });
+            attach_foundation(&mut body, &snapshot.foundation);
+            body.to_string()
         }
-        None => json!({
-            "v": 1,
-            "available": false,
-            "code": "LEDGER_UNAVAILABLE",
-            "cloud": "disabled",
-            "paidCalls": "disabled",
-            "recovery": "guidance"
-        })
-        .to_string(),
+        None => {
+            let foundation = shell.foundation_status();
+            let mut body = json!({
+                "v": 1,
+                "available": false,
+                "code": "LEDGER_UNAVAILABLE",
+                "cloud": "disabled",
+                "paidCalls": "disabled",
+                "recovery": "guidance"
+            });
+            attach_foundation(&mut body, &foundation);
+            body.to_string()
+        }
+    }
+}
+
+fn attach_foundation(body: &mut serde_json::Value, foundation: &cloud_policy::FoundationStatus) {
+    if let Some(object) = body.as_object_mut() {
+        object.insert("profile".to_string(), json!(foundation.profile));
+        object.insert("rates".to_string(), json!(foundation.rates));
+        object.insert("routing".to_string(), json!(foundation.routing));
+        object.insert("logging".to_string(), json!(foundation.logging));
+        object.insert(
+            "candidateModel".to_string(),
+            json!(cloud_policy::CANDIDATE_MODEL),
+        );
+        object.insert(
+            "candidateRegion".to_string(),
+            json!(cloud_policy::CANDIDATE_REGION),
+        );
+        object.insert("foundationReady".to_string(), json!(foundation.ready));
     }
 }
 
@@ -1166,6 +1189,13 @@ mod tests {
         assert!(response.contains("\"pauseAtUsd\":8"));
         assert!(response.contains("\"budgetUsd\":10"));
         assert!(response.contains("\"paidCalls\":\"disabled\""));
+        assert!(response.contains("\"profile\":\"missing\""));
+        assert!(response.contains("\"rates\":\"unverified\""));
+        assert!(response.contains("\"routing\":\"unverified\""));
+        assert!(response.contains("\"logging\":\"unknown\""));
+        assert!(response.contains("\"candidateModel\":\"us.amazon.nova-2-lite-v1:0\""));
+        assert!(response.contains("\"foundationReady\":false"));
+        assert!(!response.contains("aws_secret"));
         assert!(!response.contains(&dir.display().to_string()));
         let denied = handle_json(
             &mut shell,
@@ -1188,6 +1218,7 @@ mod tests {
             r#"{"v":1,"requestId":"budget-bad","command":"get_budget"}"#,
         );
         assert!(response.contains("LEDGER_UNAVAILABLE"));
+        assert!(response.contains("\"rates\":\"unverified\""));
         assert!(!response.contains("settledMicroUsd"));
         let consent = handle_json(
             &mut shell,

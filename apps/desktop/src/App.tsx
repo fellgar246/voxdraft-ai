@@ -592,6 +592,16 @@ function Privacy({ client }: { client: DesktopClient }) {
           Virginia). Paid calls are disabled in this build.
         </p>
         <p>Cloud editing is off. Local dictation stays available.</p>
+        {budget ? (
+          <>
+            <p>{`Profile ${budget.profile}`}</p>
+            <p>{`Rates ${budget.rates}`}</p>
+            <p>{`Routing ${budget.routing}`}</p>
+            <p>{`Content logging ${budget.logging}`}</p>
+            <p>{`Candidate ${budget.candidateModel} from ${budget.candidateRegion}`}</p>
+            <p>The foundation is incomplete. Paid calls stay disabled.</p>
+          </>
+        ) : null}
         <button
           type="button"
           onClick={() => {

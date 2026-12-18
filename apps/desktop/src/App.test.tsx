@@ -45,6 +45,13 @@ function budget(overrides: Partial<Budget> = {}): Budget {
     warningUsd: null,
     cloud: "disabled",
     paidCalls: "disabled",
+    profile: "missing",
+    rates: "unverified",
+    routing: "unverified",
+    logging: "unknown",
+    candidateModel: "us.amazon.nova-2-lite-v1:0",
+    candidateRegion: "us-east-1",
+    foundationReady: false,
     ...overrides,
   };
 }
@@ -280,6 +287,11 @@ describe("desktop shell", () => {
     fireEvent.click(screen.getByRole("button", { name: "Privacy & usage" }));
     expect(await screen.findByText(/\$8\.00 of \$10/)).toBeTruthy();
     expect(screen.getAllByText(/Local dictation stays available/i).length).toBeGreaterThan(0);
+    expect(await screen.findByText("Profile missing")).toBeTruthy();
+    expect(screen.getByText("Rates unverified")).toBeTruthy();
+    expect(screen.getByText("Routing unverified")).toBeTruthy();
+    expect(screen.getByText("Content logging unknown")).toBeTruthy();
+    expect(screen.queryByText(/aws_secret/i)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Review cloud consent" }));
     expect(await screen.findByText(/Paid calls are disabled/i)).toBeTruthy();
     expect(desktop.setCloudConsent).toHaveBeenCalledWith({ enabled: true, policyVersion: 1 });

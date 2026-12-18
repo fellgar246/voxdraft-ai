@@ -2,15 +2,21 @@
 //!
 //! Paid calls stay disabled. The ledger stores integer micro-USD and never
 //! stores transcript text, audio, or credentials. A missing or rejected check
-//! leaves local dictation available.
+//! leaves local dictation available. The AWS foundation inspects a profile name
+//! and a dated snapshot. It opens no socket and never copies a secret.
 
 #![forbid(unsafe_code)]
 
 mod consent;
+mod foundation;
 mod gate;
 mod ledger;
 
 pub use consent::{Consent, ConsentError};
+pub use foundation::{
+    inspect, load_foundation, parse_foundation, planning_rates_are_unverified, Foundation,
+    FoundationDeny, FoundationStatus, CANDIDATE_MODEL, CANDIDATE_REGION,
+};
 pub use gate::{attempt_send, prepare, Attempt, Deny, FakeTransport};
 pub use ledger::{
     billing_month, Ledger, LedgerError, MonthAccount, Reservation, BUDGET_MICRO_USD,

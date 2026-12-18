@@ -32,13 +32,20 @@ function unavailableBudget(): Budget {
     warningUsd: null,
     cloud: "disabled",
     paidCalls: "disabled",
+    profile: "missing",
+    rates: "unverified",
+    routing: "unverified",
+    logging: "unknown",
+    candidateModel: "us.amazon.nova-2-lite-v1:0",
+    candidateRegion: "us-east-1",
+    foundationReady: false,
     code: "LEDGER_UNAVAILABLE",
   };
 }
 
 function readBudget(body: Record<string, unknown>): Budget {
   if (body.code === "LEDGER_UNAVAILABLE" || body.available === false) {
-    return { ...unavailableBudget(), code: "LEDGER_UNAVAILABLE" };
+    return { ...unavailableBudget(), ...readFoundation(body), code: "LEDGER_UNAVAILABLE" };
   }
   const settled = body.settledMicroUsd;
   const reserved = body.reservedMicroUsd;
@@ -68,6 +75,34 @@ function readBudget(body: Record<string, unknown>): Budget {
     warningUsd: warning === 5 || warning === 7 ? warning : null,
     cloud: "disabled",
     paidCalls: "disabled",
+    ...readFoundation(body),
+  };
+}
+
+function readFoundation(body: Record<string, unknown>): Pick<
+  Budget,
+  | "profile"
+  | "rates"
+  | "routing"
+  | "logging"
+  | "candidateModel"
+  | "candidateRegion"
+  | "foundationReady"
+> {
+  const rates = body.rates;
+  const routing = body.routing;
+  const logging = body.logging;
+  return {
+    profile: typeof body.profile === "string" ? body.profile : "missing",
+    rates: rates === "verified" || rates === "expired" ? rates : "unverified",
+    routing: routing === "verified" ? "verified" : "unverified",
+    logging: logging === "off" || logging === "on" ? logging : "unknown",
+    candidateModel:
+      typeof body.candidateModel === "string"
+        ? body.candidateModel
+        : "us.amazon.nova-2-lite-v1:0",
+    candidateRegion: typeof body.candidateRegion === "string" ? body.candidateRegion : "us-east-1",
+    foundationReady: body.foundationReady === true,
   };
 }
 

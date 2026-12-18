@@ -116,6 +116,13 @@ export interface Budget {
   warningUsd: 5 | 7 | null;
   cloud: "disabled";
   paidCalls: "disabled";
+  profile: string;
+  rates: "unverified" | "expired" | "verified";
+  routing: "unverified" | "verified";
+  logging: "unknown" | "off" | "on";
+  candidateModel: string;
+  candidateRegion: string;
+  foundationReady: boolean;
   code?: string;
 }
 

@@ -7,7 +7,7 @@ VoxDraft is a local dictation application. macOS is the first platform. The sess
 - `crates/voice-core` — session state, effect claims, and the coordinator
 - `crates/audio-engine` — bounded capture and 16 kHz mono resampling
 - `crates/speech-engine` — pinned Whisper Base and Small install, the whisper.cpp adapter behind the `whisper` feature, and offline Raw scoring
-- `crates/cloud-policy` — consent revisions and the local spend ledger
+- `crates/cloud-policy` — consent revisions, the local spend ledger, and an AWS foundation that stays refused until a profile and rate snapshot exist
 - `crates/writing-engine` — local cleanup and review of one candidate
 - `crates/platform-macos` — permission, shortcut, focus, and IPC ports
 - `apps/desktop` — React shell and Tauri host. Local writing, the dictionary, and spend figures come from Rust.
@@ -35,5 +35,7 @@ The desktop activates a pinned Whisper file after consent. A matching local file
 A local Raw session starts from the shortcut or a deliberate preview, closes on release, and opens review after a non-empty final. Overlay shows recording and processing without the transcript.
 
 Raw WER and technical accuracy can be scored from frozen pairs. A ten-clip Base versus Small comparison stays pending until those clips are recorded and decoded on this Mac, and that smoke run is not an acceptance pass.
+
+Cloud editing stays off. The host may read a profile name and a local foundation snapshot. It does not copy credentials, call AWS, or treat planning rates as verified.
 
 Continuous integration does not download speech models, call cloud APIs, sign builds, or publish artefacts. Portable speech-engine tests run with `--no-default-features`.

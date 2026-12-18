@@ -2,7 +2,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use cloud_policy::{billing_month, Ledger, BUDGET_MICRO_USD, PAUSE_MICRO_USD};
+use cloud_policy::{
+    billing_month, load_foundation, FoundationStatus, Ledger, BUDGET_MICRO_USD, PAUSE_MICRO_USD,
+};
 use writing_engine::{
     apply_dictionary, held_out_plan, preview_mode, review_candidate, Dictionary, DictionaryError,
     Flag, Mode, ModeSwitches,
@@ -40,12 +42,14 @@ pub struct BudgetSnapshot {
     pub pause_usd: i64,
     pub budget_usd: i64,
     pub warning_usd: Option<u8>,
+    pub foundation: FoundationStatus,
 }
 
 struct LocalStore {
     dictionary_path: Option<PathBuf>,
     dictionary: Result<Dictionary, DictionaryError>,
     ledger: Option<Ledger>,
+    foundation_path: Option<PathBuf>,
 }
 
 enum CapturePort {
@@ -575,6 +579,7 @@ impl<C: Clock> DesktopShell<C> {
     }
 
     pub fn budget(&mut self) -> Option<BudgetSnapshot> {
+        let foundation = self.foundation_status();
         let ledger = self.store.ledger.as_ref()?;
         let month = billing_month(self.coordinator.clock_mut().now_ms());
         let account = ledger.account(&month).ok()?;
@@ -587,7 +592,23 @@ impl<C: Clock> DesktopShell<C> {
             pause_usd: PAUSE_MICRO_USD / 1_000_000,
             budget_usd: BUDGET_MICRO_USD / 1_000_000,
             warning_usd: Ledger::warning_usd(committed),
+            foundation,
         })
+    }
+
+    pub fn foundation_status(&mut self) -> FoundationStatus {
+        let now_ms = self.coordinator.clock_mut().now_ms();
+        let env_profile = if self.live {
+            std::env::var("AWS_PROFILE").ok()
+        } else {
+            None
+        };
+        let path = self
+            .store
+            .foundation_path
+            .clone()
+            .unwrap_or_else(|| PathBuf::from("cloud-foundation.txt"));
+        load_foundation(&path, env_profile.as_deref(), now_ms).status()
     }
 
     fn mutate_dictionary(
@@ -622,6 +643,7 @@ fn open_store(data_dir: Option<&Path>) -> LocalStore {
         dictionary_path: dictionary.is_ok().then_some(dictionary_path),
         dictionary,
         ledger,
+        foundation_path: Some(dir.join("cloud-foundation.txt")),
     }
 }
 
@@ -638,6 +660,7 @@ impl LocalStore {
             dictionary_path: None,
             dictionary: Err(DictionaryError::Unavailable),
             ledger: None,
+            foundation_path: None,
         }
     }
 }
