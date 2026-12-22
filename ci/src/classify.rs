@@ -72,6 +72,7 @@ enum Class {
     Ipc,
     Billing,
     Native,
+    Desktop,
     Workflow,
     Unknown,
 }
@@ -100,7 +101,9 @@ pub fn lanes_for_path(path: &str) -> BTreeSet<Lane> {
         Class::Ui => BTreeSet::from([Lane::UbuntuUi]),
         Class::Portable => BTreeSet::from([Lane::UbuntuPortable]),
         Class::Billing => BTreeSet::from([Lane::UbuntuPortable]),
-        Class::Ipc => BTreeSet::from([Lane::UbuntuPortable, Lane::UbuntuUi, Lane::MacosNative]),
+        Class::Ipc | Class::Desktop => {
+            BTreeSet::from([Lane::UbuntuPortable, Lane::UbuntuUi, Lane::MacosNative])
+        }
         Class::Native => BTreeSet::from([Lane::UbuntuPortable, Lane::MacosNative]),
         Class::Workflow | Class::Unknown => Lane::all(),
     }
@@ -142,6 +145,9 @@ fn class_of(raw: &str) -> Class {
     }
     if is_native(&path) {
         return Class::Native;
+    }
+    if path == "apps/desktop/package.json" || path == "apps/desktop/package-lock.json" {
+        return Class::Desktop;
     }
     if path.starts_with("apps/desktop/") {
         return Class::Ui;
@@ -295,6 +301,10 @@ mod tests {
         assert_eq!(
             classify_paths(&["apps/desktop/src-tauri/src/lib.rs"]).lanes,
             BTreeSet::from([Lane::UbuntuPortable, Lane::MacosNative])
+        );
+        assert_eq!(
+            classify_paths(&["apps/desktop/package.json"]).lanes,
+            BTreeSet::from([Lane::UbuntuPortable, Lane::UbuntuUi, Lane::MacosNative])
         );
     }
 

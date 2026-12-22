@@ -114,6 +114,8 @@ fn collect_path(raw: &str, all: &mut bool, packages: &mut BTreeSet<PortablePacka
     }
     if path.starts_with("apps/desktop/src-tauri/")
         || path.starts_with("apps/desktop/capabilities/")
+        || path == "apps/desktop/package.json"
+        || path == "apps/desktop/package-lock.json"
         || path.ends_with(".entitlements")
     {
         packages.insert(PortablePackage::PlatformMacos);

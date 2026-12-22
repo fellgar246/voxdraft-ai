@@ -643,6 +643,11 @@ function Privacy({ client }: { client: DesktopClient }) {
         <h2>Excluded apps</h2>
         <p>Secure fields and apps on this list never open the microphone.</p>
       </article>
+      <article className="card">
+        <h2>Local package</h2>
+        <p>A local macOS bundle can be inspected on this Mac. It is not a signed beta.</p>
+        <p>Signing, notarisation, and the physical device checks stay pending.</p>
+      </article>
     </>
   );
 }

@@ -10,6 +10,7 @@ mod classify;
 mod diff;
 #[cfg(test)]
 mod foundation;
+mod package;
 mod scope;
 mod workflow;
 
@@ -19,6 +20,7 @@ pub use classify::{
     PathChange,
 };
 pub use diff::{parse_diff_z, DiffParseError};
+pub use package::{check_package_inputs, forbidden_bundle_path};
 pub use scope::{portable_scope, PortablePackage, PortableScope};
 pub use workflow::check_workflow;
 

@@ -4,9 +4,14 @@ use std::io::Write;
 use std::process::{Command, ExitCode};
 
 use voxdraft_ci::{
-    check_workflow, classify, is_allowlisted_doc, parse_diff_z, portable_scope, DiffInput, Lane,
-    PortableScope, WORKFLOW_YML,
+    check_package_inputs, check_workflow, classify, is_allowlisted_doc, parse_diff_z,
+    portable_scope, DiffInput, Lane, PortableScope, WORKFLOW_YML,
 };
+
+const TAURI_CONF: &str = include_str!("../../apps/desktop/src-tauri/tauri.conf.json");
+const INFO_PLIST: &str = include_str!("../../apps/desktop/src-tauri/Info.plist");
+const ENTITLEMENTS: &str = include_str!("../../apps/desktop/src-tauri/Entitlements.plist");
+const CAPABILITIES: &str = include_str!("../../apps/desktop/src-tauri/capabilities/default.json");
 
 fn main() -> ExitCode {
     match env::args().nth(1).as_deref() {
@@ -21,8 +26,20 @@ fn main() -> ExitCode {
                 ExitCode::from(1)
             }
         },
+        Some("check-package") => {
+            match check_package_inputs(TAURI_CONF, INFO_PLIST, ENTITLEMENTS, CAPABILITIES) {
+                Ok(()) => {
+                    println!("package inputs ok");
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("{error}");
+                    ExitCode::from(1)
+                }
+            }
+        }
         _ => {
-            eprintln!("usage: voxdraft-ci classify | check-workflow");
+            eprintln!("usage: voxdraft-ci classify | check-workflow | check-package");
             ExitCode::from(2)
         }
     }
