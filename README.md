@@ -40,4 +40,6 @@ Cloud editing stays off. The host may read a profile name and a local foundation
 
 Continuous integration does not download speech models, call cloud APIs, sign builds, package installers, or publish artefacts. The classifier routes the current crates, scopes the Ubuntu portable lane to the affected packages and their dependants, and keeps portable speech-engine tests on `--no-default-features`. Hosted-runner timings stay pending until ten warm runs are measured.
 
-A local macOS `.app` can be built with `apps/desktop/src-tauri/package-macos.sh`. That script is manual. It refuses to run in CI, scans the bundle for credentials and model weights, and does not sign, notarize, or publish. A local bundle is not a signed beta. Device checks on a packaged build stay pending.
+A local macOS `.app` can be built with `apps/desktop/src-tauri/package-macos.sh`. That script is manual. It refuses to run in CI, selects a working Xcode macOS SDK when `SDKROOT` is unset, scans the bundle for credentials and model weights, and does not sign, notarize, or publish. A local bundle is not a signed beta. Device checks on a packaged build stay pending.
+
+Native desktop compilation on this Mac needs the Xcode SDK. If `xcrun --show-sdk-path` resolves to a Command Line Tools SDK that cannot link, export `SDKROOT` from `xcrun --sdk macosx --show-sdk-path` before `cargo check -p voxdraft-desktop` or a local Tauri build. Launch a produced bundle with `open` on `VoxDraft.app`. The packaged app does not need a Vite server.

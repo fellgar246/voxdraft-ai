@@ -9,6 +9,16 @@ fi
 root=$(CDPATH= cd -- "$(dirname "$0")/../../.." && pwd)
 desktop="$root/apps/desktop"
 
+# whisper.cpp needs a working macOS SDK. Prefer the Xcode SDK when the default
+# xcrun path resolves to a Command Line Tools SDK that cannot link.
+if [ -z "${SDKROOT:-}" ]; then
+  sdk=$(xcrun --sdk macosx --show-sdk-path 2>/dev/null || true)
+  if [ -n "$sdk" ] && [ -d "$sdk" ]; then
+    SDKROOT="$sdk"
+    export SDKROOT
+  fi
+fi
+
 cd "$desktop"
 
 if [ ! -x node_modules/.bin/tauri ]; then
@@ -20,16 +30,13 @@ npm run build
 ./node_modules/.bin/tauri build --bundles app
 
 bundle=""
-for candidate in \
-  "${CARGO_TARGET_DIR:-}/release/bundle/macos/VoxDraft.app" \
-  "$root/target/release/bundle/macos/VoxDraft.app" \
-  "$desktop/src-tauri/target/release/bundle/macos/VoxDraft.app"
-do
-  if [ -n "$candidate" ] && [ -d "$candidate" ]; then
-    bundle="$candidate"
-    break
-  fi
-done
+if [ -n "${CARGO_TARGET_DIR:-}" ] && [ -d "${CARGO_TARGET_DIR}/release/bundle/macos/VoxDraft.app" ]; then
+  bundle="${CARGO_TARGET_DIR}/release/bundle/macos/VoxDraft.app"
+elif [ -d "$root/target/release/bundle/macos/VoxDraft.app" ]; then
+  bundle="$root/target/release/bundle/macos/VoxDraft.app"
+elif [ -d "$desktop/src-tauri/target/release/bundle/macos/VoxDraft.app" ]; then
+  bundle="$desktop/src-tauri/target/release/bundle/macos/VoxDraft.app"
+fi
 
 if [ -z "$bundle" ]; then
   echo "the macOS bundle was not produced" >&2
