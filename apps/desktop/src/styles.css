@@ -227,6 +227,19 @@ textarea {
   color: var(--warning);
 }
 
+html[data-view="overlay"],
+html[data-view="overlay"] body,
+.overlay-shell {
+  background: transparent;
+}
+
+.overlay-shell {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .capsule {
   width: min(100%, 300px);
   min-height: 48px;
@@ -241,6 +254,26 @@ textarea {
   color: var(--recorder-ink);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
+}
+
+.overlay-shell .capsule {
+  margin: 0;
+  width: 100%;
+}
+
+.busy {
+  width: 14px;
+  height: 14px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .review {
@@ -266,5 +299,10 @@ textarea {
   * {
     transition: none !important;
     animation: none !important;
+  }
+
+  .busy {
+    border-right-color: currentColor;
+    opacity: 0.7;
   }
 }

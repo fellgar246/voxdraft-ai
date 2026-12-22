@@ -1,16 +1,19 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use speech_engine::{sha256, InstallError, Installer, Language, LocalModel, ModelId, Pin, Timing};
 
 struct RecordingModel {
     fail_load: bool,
+    loads: std::sync::Arc<AtomicU64>,
 }
 
 impl LocalModel for RecordingModel {
     fn load(&mut self, _model: ModelId, bytes: &[u8]) -> Result<(), speech_engine::LoadError> {
+        self.loads.fetch_add(1, Ordering::Relaxed);
         if self.fail_load || bytes.is_empty() {
             Err(speech_engine::LoadError)
         } else {
@@ -55,7 +58,14 @@ fn interrupted_and_tampered_installs_keep_the_verified_model() {
     let mut pins = BTreeMap::new();
     pins.insert(ModelId::Base, pin_of(&verified));
     pins.insert(ModelId::Small, pin_of(&replacement));
-    let mut installer = Installer::new(&directory, pins, RecordingModel { fail_load: false });
+    let mut installer = Installer::new(
+        &directory,
+        pins,
+        RecordingModel {
+            fail_load: false,
+            loads: Arc::new(AtomicU64::new(0)),
+        },
+    );
     installer
         .begin(ModelId::Base, true, &verified)
         .expect("first model");
@@ -82,7 +92,15 @@ fn load_uses_the_local_file_and_forwards_both_languages() {
     let verified = b"offline-model".to_vec();
     let mut pins = BTreeMap::new();
     pins.insert(ModelId::Base, pin_of(&verified));
-    let mut installer = Installer::new(directory, pins, RecordingModel { fail_load: false });
+    let loads = Arc::new(AtomicU64::new(0));
+    let mut installer = Installer::new(
+        directory,
+        pins,
+        RecordingModel {
+            fail_load: false,
+            loads: Arc::clone(&loads),
+        },
+    );
     assert_eq!(
         installer.begin(ModelId::Base, false, &verified),
         Err(InstallError::ConsentRequired)
@@ -98,6 +116,7 @@ fn load_uses_the_local_file_and_forwards_both_languages() {
         .unwrap();
     assert_eq!(spanish.as_deref(), Some("es"));
     assert_eq!(english.as_deref(), Some("en"));
+    assert_eq!(loads.load(Ordering::Relaxed), 1);
     assert_eq!(installer.languages(), &[Language::Es, Language::En]);
     let silent = installer
         .transcribe_final(&[0.0, 0.0], Language::Es)

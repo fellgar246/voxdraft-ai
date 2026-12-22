@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { App, RecorderCapsule } from "./App";
-import type { Budget, DesktopClient, PublicStatus } from "./types";
+import type { Budget, CommandResult, DesktopClient, PublicStatus } from "./types";
 
 const SENTINEL = "SECRET_TRANSCRIPT";
 
@@ -237,7 +237,7 @@ describe("desktop shell", () => {
     unmount();
     render(<RecorderCapsule status={status({ state: "decoding" })} />);
     expect(screen.queryByText("Buenos días")).toBeNull();
-    expect(screen.getByText("Processing")).toBeTruthy();
+    expect(screen.getByText("Closing…")).toBeTruthy();
   });
 
   it("requires consent and does not download a model", async () => {
@@ -404,8 +404,81 @@ describe("desktop shell", () => {
         })}
       />,
     );
+    expect(screen.getByRole("button", { name: "Start local preview" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    expect(document.querySelector(".capsule")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Stop capture" }));
     expect(desktop.stopCapture).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a closing loader visible until decode finishes", async () => {
+    let finish: ((value: CommandResult) => void) | undefined;
+    let phase: PublicStatus["state"] = "recording";
+    const desktop = client({
+      stopCapture: vi.fn(
+        () =>
+          new Promise<CommandResult>((resolve) => {
+            finish = resolve;
+          }),
+      ),
+      getStatus: vi.fn(async () =>
+        status({ microphone: "granted", model: "ready", state: phase }),
+      ),
+    });
+    render(
+      <App
+        client={desktop}
+        initialStatus={status({
+          microphone: "granted",
+          model: "ready",
+          state: "recording",
+        })}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Stop capture" }));
+    expect(await screen.findByRole("button", { name: "Closing…" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    expect(screen.getByText("Closing the recording…")).toBeTruthy();
+    expect(document.querySelector(".busy")).toBeTruthy();
+    phase = "decoding";
+    finish?.({});
+    expect(await screen.findByRole("button", { name: "Closing…" })).toBeTruthy();
+    phase = "idle";
+    expect(await screen.findByRole("button", { name: "Start local preview" })).toBeTruthy();
+  });
+
+  it("ignores a second start while the first preview is opening", async () => {
+    let finish: ((value: CommandResult) => void) | undefined;
+    const desktop = client({
+      startLocalPreview: vi.fn(
+        () =>
+          new Promise<CommandResult>((resolve) => {
+            finish = resolve;
+          }),
+      ),
+      getStatus: vi.fn(async () =>
+        status({ microphone: "granted", model: "ready", state: "recording" }),
+      ),
+    });
+    render(
+      <App
+        client={desktop}
+        initialStatus={status({ microphone: "granted", model: "ready" })}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Start local preview" }));
+    expect(await screen.findByRole("button", { name: "Starting…" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Starting…" }));
+    expect(desktop.startLocalPreview).toHaveBeenCalledTimes(1);
+    finish?.({});
+    expect(await screen.findByRole("button", { name: "Stop capture" })).toBeTruthy();
   });
 
   it("shows ready only when the microphone and model are available", () => {
@@ -442,6 +515,7 @@ describe("capsule", () => {
     const { rerender } = render(<RecorderCapsule status={status({ state: "recording" })} />);
     expect(screen.getByRole("status").textContent).toContain("Recording");
     rerender(<RecorderCapsule status={status({ state: "decoding" })} />);
-    expect(screen.getByRole("status").textContent).toContain("Processing");
+    expect(screen.getByRole("status").textContent).toContain("Closing…");
+    expect(document.querySelector(".busy")).toBeTruthy();
   });
 });

@@ -114,6 +114,7 @@ pub struct Installer<M: LocalModel> {
     root: PathBuf,
     pins: BTreeMap<ModelId, Pin>,
     active: Option<ModelId>,
+    loaded: bool,
     interrupted: bool,
     model: M,
     timings: BTreeMap<ModelId, Timing>,
@@ -128,6 +129,7 @@ impl<M: LocalModel> Installer<M> {
             root,
             pins,
             active: None,
+            loaded: false,
             interrupted: false,
             model,
             timings: BTreeMap::new(),
@@ -157,6 +159,7 @@ impl<M: LocalModel> Installer<M> {
             .load(model, &bytes)
             .map_err(|_| InstallError::LoadFailed)?;
         self.active = Some(model);
+        self.loaded = true;
         Ok(())
     }
 
@@ -208,7 +211,7 @@ impl<M: LocalModel> Installer<M> {
         timing.release_to_preview_ms = elapsed_ms;
     }
 
-    /// Reads the active file from disk and forwards the explicit language.
+    /// Forwards the explicit language to the model already held in memory.
     /// An empty or silent buffer does not become text.
     pub fn transcribe_final(
         &mut self,
@@ -219,13 +222,16 @@ impl<M: LocalModel> Installer<M> {
             return Err(InstallError::Missing);
         };
         let started = std::time::Instant::now();
-        let bytes =
-            fs::read(self.root.join(active.file_name())).map_err(|_| InstallError::Missing)?;
+        if !self.loaded {
+            let bytes =
+                fs::read(self.root.join(active.file_name())).map_err(|_| InstallError::Missing)?;
+            self.model
+                .load(active, &bytes)
+                .map_err(|_| InstallError::LoadFailed)?;
+            self.loaded = true;
+        }
         let cold = started.elapsed().as_millis() as u64;
-        self.model
-            .load(active, &bytes)
-            .map_err(|_| InstallError::LoadFailed)?;
-        let memory = bytes.len() as u64 + samples.len() as u64 * 4;
+        let memory = samples.len() as u64 * 4;
         if !speech_present(samples) {
             self.store_timing(active, cold, 0, memory);
             return Ok(None);
@@ -263,6 +269,7 @@ impl<M: LocalModel> Installer<M> {
             return Err(InstallError::LoadFailed);
         }
         self.active = Some(staged.model);
+        self.loaded = true;
         self.interrupted = false;
         Ok(())
     }

@@ -55,7 +55,7 @@ export function App({ client, view = "main", initialStatus }: AppProps) {
       });
     };
     refresh();
-    const timer = window.setInterval(refresh, 250);
+    const timer = window.setInterval(refresh, view === "overlay" ? 100 : 250);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
@@ -73,7 +73,11 @@ export function App({ client, view = "main", initialStatus }: AppProps) {
   }, [client]);
 
   if (view === "overlay") {
-    return <RecorderCapsule status={status} />;
+    return (
+      <div className="overlay-shell">
+        <RecorderCapsule status={status} />
+      </div>
+    );
   }
   if (view === "review") {
     return <Review client={client} />;
@@ -167,49 +171,82 @@ function HomeScreen({
   onStatus: (status: PublicStatus) => void;
   onNavigate: (destination: DestinationId) => void;
 }) {
-  const previewAllowed = canPreview(status);
+  const [pending, setPending] = useState<"start" | "stop" | null>(null);
+  const sessionBusy = status.state !== "idle" || pending !== null;
+  const previewAllowed = canPreview(status) && !sessionBusy;
   const readiness = describeReadiness(status);
+  const activity = homeActivity(status, pending);
   return (
     <>
       <p className="tag">{readiness.tag}</p>
       <h1>{readiness.title}</h1>
       <p>Hold {status.shortcut || "the shortcut"} to speak. Release to finish.</p>
-      <p role="status">{status.message}</p>
+      <p role="status">{activity ?? status.message}</p>
       <PermissionRows status={status} client={client} onStatus={onStatus} />
-      {status.state === "recording" || status.state === "decoding" ? (
-        <RecorderCapsule status={status} />
-      ) : null}
-        <article className="card">
-          <h2>Practice dictation</h2>
-          <p>
-            {status.language === "es" ? "Spanish" : "English"} · {modeLabel(status.writingMode)}
-            {status.widerUse ? "" : " · not for wider use"} · Local ·{" "}
-            {status.liveAi ? "Live AI is not available in this build." : "Live AI off"}
-          </p>
-          <PracticeField client={client} state={status.state} />
-          <div className="row">
+      <article className="card">
+        <h2>Practice dictation</h2>
+        <p>
+          {status.language === "es" ? "Spanish" : "English"} · {modeLabel(status.writingMode)}
+          {status.widerUse ? "" : " · not for wider use"} · Local ·{" "}
+          {status.liveAi ? "Live AI is not available in this build." : "Live AI off"}
+        </p>
+        <PracticeField client={client} state={status.state} />
+        <div className="row">
           <button
             type="button"
             className="primary"
             disabled={!previewAllowed}
+            aria-busy={pending === "start"}
             onClick={() => {
               if (!previewAllowed) {
                 return;
               }
-              void client.startLocalPreview().then(() => client.getStatus().then(onStatus));
+              setPending("start");
+              void (async () => {
+                try {
+                  await client.startLocalPreview();
+                  onStatus(await client.getStatus());
+                } finally {
+                  setPending(null);
+                }
+              })();
             }}
           >
-            Start local preview
+            {pending === "start" ? "Starting…" : "Start local preview"}
           </button>
-          {status.state === "recording" ? (
+          {status.state === "recording" ||
+          status.state === "decoding" ||
+          pending === "stop" ? (
             <button
               type="button"
+              disabled={pending !== null || status.state === "decoding"}
+              aria-busy={pending === "stop" || status.state === "decoding"}
               onClick={() => {
-                void client.stopCapture().then(() => client.getStatus().then(onStatus));
+                if (pending !== null || status.state !== "recording") {
+                  return;
+                }
+                setPending("stop");
+                void (async () => {
+                  try {
+                    await client.stopCapture();
+                    let next = await client.getStatus();
+                    onStatus(next);
+                    while (next.state === "decoding") {
+                      await wait(100);
+                      next = await client.getStatus();
+                      onStatus(next);
+                    }
+                  } finally {
+                    setPending(null);
+                  }
+                })();
               }}
             >
-              Stop capture
+              {pending === "stop" || status.state === "decoding" ? "Closing…" : "Stop capture"}
             </button>
+          ) : null}
+          {pending !== null || status.state === "decoding" ? (
+            <span className="busy" aria-hidden="true" />
           ) : null}
           <button type="button" onClick={() => onNavigate("dictation")}>
             Dictation settings
@@ -220,6 +257,22 @@ function HomeScreen({
       <p>Local processing · History off · Cloud off</p>
     </>
   );
+}
+
+function homeActivity(
+  status: PublicStatus,
+  pending: "start" | "stop" | null,
+): string | null {
+  if (pending === "start") {
+    return "Starting local preview…";
+  }
+  if (pending === "stop" || status.state === "decoding") {
+    return "Closing the recording…";
+  }
+  if (status.state === "recording") {
+    return "Recording. Stop capture when you finish.";
+  }
+  return null;
 }
 
 function PracticeField({ client, state }: { client: DesktopClient; state: PublicStatus["state"] }) {
@@ -731,6 +784,12 @@ function formatUsd(micro: number): string {
   return `$${whole}.${fraction}`;
 }
 
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    window.setTimeout(resolve, ms);
+  });
+}
+
 function useReducedMotion(): boolean {
   const [reduced, setReduced] = useState(false);
   useEffect(() => {
@@ -849,8 +908,10 @@ function Dictation({
 }
 
 export function RecorderCapsule({ status }: { status: PublicStatus | null }) {
+  const decoding = status?.state === "decoding";
   return (
     <div className="capsule" role="status">
+      {decoding ? <span className="busy" aria-hidden="true" /> : null}
       <span>{capsuleLabel(status)}</span>
     </div>
   );
@@ -861,7 +922,7 @@ function capsuleLabel(status: PublicStatus | null): string {
     return "Recording";
   }
   if (status?.state === "decoding") {
-    return "Processing";
+    return "Closing…";
   }
   if (status?.state === "reviewing") {
     return "Review";
