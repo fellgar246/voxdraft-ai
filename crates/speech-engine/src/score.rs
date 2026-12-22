@@ -1,3 +1,18 @@
+/// Drop empty output and a whole-utterance non-speech tag such as `[BLANK_AUDIO]`.
+pub fn spoken_transcript(text: &str) -> Option<String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.starts_with('[')
+        && trimmed.ends_with(']')
+        && !trimmed[1..trimmed.len() - 1].contains('[')
+    {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
 /// Raw WER after lowercase and punctuation normalisation.
 /// Accents, fillers, and negations stay in the token stream.
 pub fn word_error(reference: &str, hypothesis: &str) -> (u32, u32) {

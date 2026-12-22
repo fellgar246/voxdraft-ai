@@ -45,11 +45,6 @@ impl LocalModel for WhisperRuntime {
                 text.push_str(piece);
             }
         }
-        let trimmed = text.trim();
-        if trimmed.is_empty() {
-            None
-        } else {
-            Some(trimmed.to_string())
-        }
+        crate::spoken_transcript(&text)
     }
 }

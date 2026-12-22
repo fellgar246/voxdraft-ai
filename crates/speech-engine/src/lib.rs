@@ -29,7 +29,7 @@ pub use install::{
     ModelId, Pilot, Pin, Timing,
 };
 pub use pins::{digest_hex, published_pins, source_file, source_url, BASE_BYTES, SMALL_BYTES};
-pub use score::{technical_hits, wer_ratio, word_error};
+pub use score::{spoken_transcript, technical_hits, wer_ratio, word_error};
 #[cfg(feature = "whisper")]
 pub use whisper::WhisperRuntime;
 

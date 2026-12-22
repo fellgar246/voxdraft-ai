@@ -149,6 +149,18 @@ fn published_pins_match_the_recorded_files() {
 }
 
 #[test]
+fn blank_or_tagged_silence_is_not_a_transcript() {
+    assert_eq!(speech_engine::spoken_transcript(""), None);
+    assert_eq!(speech_engine::spoken_transcript("   "), None);
+    assert_eq!(speech_engine::spoken_transcript("[BLANK_AUDIO]"), None);
+    assert_eq!(speech_engine::spoken_transcript("[Música]"), None);
+    assert_eq!(
+        speech_engine::spoken_transcript(" No borres nada. "),
+        Some("No borres nada.".to_string())
+    );
+}
+
+#[test]
 fn manifest_does_not_pull_a_network_client() {
     let manifest = include_str!("../Cargo.toml");
     let lowered = manifest.to_ascii_lowercase();
