@@ -54,11 +54,20 @@ textarea {
 
 button,
 select,
-input {
+input:not([type="checkbox"]) {
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 9px;
   padding: 9px 13px;
+}
+
+input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  flex: none;
+  accent-color: var(--accent);
 }
 
 button {
@@ -195,6 +204,14 @@ label {
   flex-direction: column;
   align-items: stretch;
   font-size: 13px;
+}
+
+label:has(> input[type="checkbox"]) {
+  flex-direction: row;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  margin: 12px 0;
 }
 
 textarea {
