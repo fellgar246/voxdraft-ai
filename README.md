@@ -34,9 +34,9 @@ The desktop activates a pinned Whisper file after consent. A matching local file
 
 A local Raw session starts from the shortcut or a deliberate preview, closes on release, and opens review after a non-empty final. Overlay shows recording and processing without the transcript.
 
-Raw WER and technical accuracy can be scored from frozen pairs. A ten-clip Base versus Small comparison stays pending until those clips are recorded and decoded on this Mac, and that smoke run is not an acceptance pass.
+Raw WER and technical accuracy can be scored from frozen pairs. A ten-clip Base versus Small comparison stays pending until those clips are recorded and decoded on this Mac, and that smoke run is not an acceptance pass. A WER, technical, or meaning pass stays refused until the held-out evidence exists.
 
-Cloud editing stays off. The host may read a profile name and a local foundation snapshot. It does not copy credentials, call AWS, or treat planning rates as verified. A Clean preview stays on local cleanup. A scripted cloud rewrite can reserve, send once, and keep the result in review. Frozen rewrite scores stay pending as acceptance. One critical reversal pauses the rewrite path.
+Cloud editing stays off. The host may read a profile name and a local foundation snapshot. It does not copy credentials, call AWS, or treat planning rates as verified. A Clean preview stays on local cleanup. A scripted cloud rewrite can reserve, send once, and keep the result in review. Frozen rewrite scores stay pending as acceptance. One critical reversal pauses the rewrite path. Meaning preservation is not claimed from synthetic fixtures.
 
 Continuous integration does not download speech models, call cloud APIs, sign builds, package installers, or publish artefacts. The classifier routes the current crates, scopes the Ubuntu portable lane to the affected packages and their dependants, and keeps portable speech-engine tests on `--no-default-features`. Hosted-runner timings stay pending until ten warm runs are measured.
 

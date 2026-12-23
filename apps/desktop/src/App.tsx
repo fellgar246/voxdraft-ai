@@ -328,6 +328,7 @@ function Models({
           ? "A local model is active."
           : "No local model is installed. Recognition stays unavailable until a verified file is activated."}
       </p>
+      <p>Speech quality stays pending. The ten-clip comparison is not an acceptance pass. No model is chosen.</p>
       {catalogue.map(([id, name, size, destination, digest]) => (
         <article className="card" key={id}>
           <h2>{name}</h2>
@@ -602,6 +603,7 @@ function ExtendedModes({
       <h2>Professional, translate, developer</h2>
       <p>These modes stay off for wider use until the held-out evaluation. Paid calls stay disabled. This is not live AI.</p>
       <p>Rewrite evaluation stays pending. Synthetic fixtures are not an acceptance pass.</p>
+      <p>Meaning preservation is not claimed.</p>
       <label>
         <input
           type="checkbox"

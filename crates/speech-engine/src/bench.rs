@@ -6,6 +6,10 @@ pub const TUNING_CLIPS: [&str; 10] = [
     "tune-09", "tune-10",
 ];
 
+/// Acceptance needs 100 distinct clips. The ten tuning IDs stay outside that set.
+pub const ACCEPTANCE_CLIPS: u8 = 100;
+pub const TECHNICAL_OCCURRENCES: u32 = 100;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ModelChoice {
     Pending,
@@ -143,6 +147,27 @@ pub fn record_timing(report: &mut BenchReport, model: ModelId, timing: Timing) {
 /// A ten-clip smoke run never chooses a model. Missing device scores stay pending.
 pub fn choose(_report: &BenchReport) -> ModelChoice {
     ModelChoice::Pending
+}
+
+/// A WER pass needs the 100-clip acceptance set. Synthetic and ten-clip scores stay refused.
+pub fn wer_pass(report: &BenchReport, model: ModelId) -> bool {
+    report.clips_recorded >= ACCEPTANCE_CLIPS
+        && report.score(model).clips >= ACCEPTANCE_CLIPS
+        && report.wer(model).is_some_and(|wer| wer < 0.10)
+}
+
+/// Technical accuracy needs 100 labelled occurrences on the acceptance set.
+pub fn technical_pass(report: &BenchReport, model: ModelId) -> bool {
+    let score = report.score(model);
+    report.clips_recorded >= ACCEPTANCE_CLIPS
+        && score.protected_expected >= TECHNICAL_OCCURRENCES
+        && score.protected_correct.saturating_mul(100)
+            >= score.protected_expected.saturating_mul(95)
+}
+
+/// Speech quality stays pending until the acceptance evidence exists.
+pub fn speech_quality_pending() -> bool {
+    true
 }
 
 /// Evidence for one clip. Counts only. No transcript text.

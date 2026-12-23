@@ -246,6 +246,8 @@ describe("desktop shell", () => {
     const desktop = client();
     render(<App client={desktop} initialStatus={status()} />);
     fireEvent.click(screen.getByRole("button", { name: "Models" }));
+    expect(screen.getByText(/Speech quality stays pending/i)).toBeTruthy();
+    expect(screen.getByText(/No model is chosen/i)).toBeTruthy();
     const install = screen.getByRole("button", { name: "Install verified file" });
     expect(install).toHaveProperty("disabled", true);
     fireEvent.click(screen.getByRole("checkbox"));
@@ -379,6 +381,7 @@ describe("desktop shell", () => {
     fireEvent.click(screen.getByRole("button", { name: "Writing" }));
     expect(screen.getByText(/stay off for wider use/i)).toBeTruthy();
     expect(screen.getByText(/Rewrite evaluation stays pending/i)).toBeTruthy();
+    expect(screen.getByText(/Meaning preservation is not claimed/i)).toBeTruthy();
     expect(screen.getAllByText(/not live AI/i).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("checkbox", { name: "Professional" }));
     expect(await screen.findByText(/Please review the change\./)).toBeTruthy();
