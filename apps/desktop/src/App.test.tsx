@@ -248,6 +248,7 @@ describe("desktop shell", () => {
     fireEvent.click(screen.getByRole("button", { name: "Models" }));
     expect(screen.getByText(/Speech quality stays pending/i)).toBeTruthy();
     expect(screen.getByText(/No model is chosen/i)).toBeTruthy();
+    expect(screen.getByText(/Warm latency stays pending/i)).toBeTruthy();
     const install = screen.getByRole("button", { name: "Install verified file" });
     expect(install).toHaveProperty("disabled", true);
     fireEvent.click(screen.getByRole("checkbox"));

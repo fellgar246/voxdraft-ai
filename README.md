@@ -32,7 +32,7 @@ npm --prefix apps/desktop run test:ci
 
 The desktop activates a pinned Whisper file after consent. A matching local file is used first. If that file is missing, the host may download only the pinned Hugging Face object. Weights stay outside Git.
 
-A local Raw session starts from the shortcut or a deliberate preview, closes on release, and opens review after a non-empty final. Overlay shows recording and processing without the transcript.
+A local Raw session starts from the shortcut or a deliberate preview, closes on release, and opens review after a non-empty final. Overlay shows recording and processing without the transcript. Stop drains a finished decode without waiting for the next poll. Warm latency stays pending until the acceptance timings exist.
 
 Raw WER and technical accuracy can be scored from frozen pairs. A ten-clip Base versus Small comparison stays pending until those clips are recorded and decoded on this Mac, and that smoke run is not an acceptance pass. A WER, technical, or meaning pass stays refused until the held-out evidence exists.
 

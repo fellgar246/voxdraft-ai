@@ -170,6 +170,20 @@ pub fn speech_quality_pending() -> bool {
     true
 }
 
+/// Warm latency stays pending until 100 acceptance clips carry release-to-preview timings.
+pub fn latency_pass(report: &BenchReport, model: ModelId) -> bool {
+    report.clips_recorded >= ACCEPTANCE_CLIPS
+        && report.score(model).clips >= ACCEPTANCE_CLIPS
+        && report.score(model).timing.is_some_and(|timing| {
+            timing.release_to_preview_ms > 0 && timing.release_to_preview_ms < 800
+        })
+}
+
+/// Device close timing stays pending until a packaged run is observed.
+pub fn close_timing_pending() -> bool {
+    true
+}
+
 /// Evidence for one clip. Counts only. No transcript text.
 pub fn evidence_line(clip: &ClipScore) -> String {
     format!(

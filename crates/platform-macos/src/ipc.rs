@@ -91,6 +91,7 @@ fn dispatch<C: Clock>(
                 return error("PERMISSION_DENIED");
             }
             shell.coordinator_mut().release();
+            shell.drain_decode();
             status(shell)
         }
         "set_cloud_consent" => error("CLOUD_DISABLED"),

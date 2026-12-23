@@ -37,7 +37,9 @@ impl LocalModel for WhisperRuntime {
         params.set_print_progress(false);
         params.set_print_realtime(false);
         params.set_print_timestamps(false);
+        params.set_no_timestamps(true);
         params.set_no_context(true);
+        params.set_n_threads(decode_threads());
         state.full(params, samples).ok()?;
         let mut text = String::new();
         for segment in state.as_iter() {
@@ -47,4 +49,10 @@ impl LocalModel for WhisperRuntime {
         }
         crate::spoken_transcript(&text)
     }
+}
+
+fn decode_threads() -> i32 {
+    std::thread::available_parallelism()
+        .map(|count| count.get().min(8) as i32)
+        .unwrap_or(4)
 }

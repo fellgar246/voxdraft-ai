@@ -55,7 +55,7 @@ export function App({ client, view = "main", initialStatus }: AppProps) {
       });
     };
     refresh();
-    const timer = window.setInterval(refresh, view === "overlay" ? 100 : 250);
+    const timer = window.setInterval(refresh, view === "overlay" ? 50 : 250);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
@@ -329,6 +329,7 @@ function Models({
           : "No local model is installed. Recognition stays unavailable until a verified file is activated."}
       </p>
       <p>Speech quality stays pending. The ten-clip comparison is not an acceptance pass. No model is chosen.</p>
+      <p>Warm latency stays pending.</p>
       {catalogue.map(([id, name, size, destination, digest]) => (
         <article className="card" key={id}>
           <h2>{name}</h2>

@@ -21,9 +21,9 @@ mod score;
 mod whisper;
 
 pub use bench::{
-    accumulate, choose, evidence_line, record_timing, score_clip, speech_quality_pending,
-    technical_pass, wer_pass, BenchReport, ClipScore, ModelChoice, ModelScore, ACCEPTANCE_CLIPS,
-    TECHNICAL_OCCURRENCES, TUNING_CLIPS,
+    accumulate, choose, close_timing_pending, evidence_line, latency_pass, record_timing,
+    score_clip, speech_quality_pending, technical_pass, wer_pass, BenchReport, ClipScore,
+    ModelChoice, ModelScore, ACCEPTANCE_CLIPS, TECHNICAL_OCCURRENCES, TUNING_CLIPS,
 };
 pub use digest::sha256;
 pub use install::{

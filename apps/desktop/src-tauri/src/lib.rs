@@ -96,11 +96,12 @@ fn place_overlay(overlay: &tauri::WebviewWindow) {
 
 fn poll_session(app: AppHandle) {
     loop {
-        thread::sleep(Duration::from_millis(50));
         let Some(state) = app.try_state::<AppState>() else {
+            thread::sleep(Duration::from_millis(50));
             continue;
         };
         let Ok(mut shell) = state.shell.lock() else {
+            thread::sleep(Duration::from_millis(50));
             continue;
         };
         shell.observe_lock();
@@ -109,6 +110,7 @@ fn poll_session(app: AppHandle) {
         let phase = shell.phase_name().to_string();
         drop(shell);
         sync_windows(&app, &phase);
+        thread::sleep(Duration::from_millis(50));
     }
 }
 
