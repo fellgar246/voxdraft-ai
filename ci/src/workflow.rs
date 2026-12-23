@@ -41,6 +41,10 @@ pub fn check_workflow(workflow: &str) -> Result<(), String> {
         workflow.contains("portable_scope"),
         "classify must publish the portable scope",
     )?;
+    require(
+        workflow.contains("check-package"),
+        "macOS lane must check package inputs",
+    )?;
 
     for job in [
         "classify:",

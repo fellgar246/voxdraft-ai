@@ -85,6 +85,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - run: cargo test --locked -p voice-core -p platform-macos
       - run: cargo check --locked -p voxdraft-desktop
+      - run: cargo run --quiet --locked -p voxdraft-ci -- check-package
 
   aggregate:
     needs: [classify, path_validation, ubuntu_portable, ubuntu_ui, macos_native]
