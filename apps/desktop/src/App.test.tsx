@@ -52,6 +52,8 @@ function budget(overrides: Partial<Budget> = {}): Budget {
     candidateModel: "us.amazon.nova-2-lite-v1:0",
     candidateRegion: "us-east-1",
     foundationReady: false,
+    liveInspection: "pending",
+    liveDispatch: "refused",
     ...overrides,
   };
 }
@@ -314,6 +316,7 @@ describe("desktop shell", () => {
     expect(screen.getByText("Rates unverified")).toBeTruthy();
     expect(screen.getByText("Routing unverified")).toBeTruthy();
     expect(screen.getByText("Content logging unknown")).toBeTruthy();
+    expect(screen.getByText("Live AWS inspection is pending.")).toBeTruthy();
     expect(screen.queryByText(/aws_secret/i)).toBeNull();
     expect(screen.getByText(/It is not a signed beta/i)).toBeTruthy();
     expect(screen.getByText(/physical device checks stay pending/i)).toBeTruthy();

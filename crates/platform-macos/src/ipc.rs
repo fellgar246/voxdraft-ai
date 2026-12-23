@@ -452,6 +452,8 @@ fn attach_foundation(body: &mut serde_json::Value, foundation: &cloud_policy::Fo
             json!(cloud_policy::CANDIDATE_REGION),
         );
         object.insert("foundationReady".to_string(), json!(foundation.ready));
+        object.insert("liveInspection".to_string(), json!("pending"));
+        object.insert("liveDispatch".to_string(), json!("refused"));
     }
 }
 
@@ -1200,6 +1202,8 @@ mod tests {
         assert!(response.contains("\"logging\":\"unknown\""));
         assert!(response.contains("\"candidateModel\":\"us.amazon.nova-2-lite-v1:0\""));
         assert!(response.contains("\"foundationReady\":false"));
+        assert!(response.contains("\"liveInspection\":\"pending\""));
+        assert!(response.contains("\"liveDispatch\":\"refused\""));
         assert!(!response.contains("aws_secret"));
         assert!(!response.contains(&dir.display().to_string()));
         let denied = handle_json(

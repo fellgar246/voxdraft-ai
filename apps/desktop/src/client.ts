@@ -39,6 +39,8 @@ function unavailableBudget(): Budget {
     candidateModel: "us.amazon.nova-2-lite-v1:0",
     candidateRegion: "us-east-1",
     foundationReady: false,
+    liveInspection: "pending",
+    liveDispatch: "refused",
     code: "LEDGER_UNAVAILABLE",
   };
 }
@@ -88,6 +90,8 @@ function readFoundation(body: Record<string, unknown>): Pick<
   | "candidateModel"
   | "candidateRegion"
   | "foundationReady"
+  | "liveInspection"
+  | "liveDispatch"
 > {
   const rates = body.rates;
   const routing = body.routing;
@@ -103,6 +107,8 @@ function readFoundation(body: Record<string, unknown>): Pick<
         : "us.amazon.nova-2-lite-v1:0",
     candidateRegion: typeof body.candidateRegion === "string" ? body.candidateRegion : "us-east-1",
     foundationReady: body.foundationReady === true,
+    liveInspection: "pending",
+    liveDispatch: "refused",
   };
 }
 

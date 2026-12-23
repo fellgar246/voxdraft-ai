@@ -124,6 +124,8 @@ export interface Budget {
   candidateModel: string;
   candidateRegion: string;
   foundationReady: boolean;
+  liveInspection: "pending";
+  liveDispatch: "refused";
   code?: string;
 }
 

@@ -3,7 +3,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use cloud_policy::{
-    billing_month, load_foundation, FoundationStatus, Ledger, BUDGET_MICRO_USD, PAUSE_MICRO_USD,
+    billing_month, discover_profile_name, load_foundation, FoundationStatus, Ledger,
+    BUDGET_MICRO_USD, PAUSE_MICRO_USD,
 };
 use writing_engine::{
     apply_dictionary, held_out_plan, preview_mode, review_candidate, Dictionary, DictionaryError,
@@ -657,12 +658,14 @@ impl<C: Clock> DesktopShell<C> {
         } else {
             None
         };
+        let config_text = if self.live { host_aws_config() } else { None };
+        let discovered = discover_profile_name(env_profile.as_deref(), config_text.as_deref());
         let path = self
             .store
             .foundation_path
             .clone()
             .unwrap_or_else(|| PathBuf::from("cloud-foundation.txt"));
-        load_foundation(&path, env_profile.as_deref(), now_ms).status()
+        load_foundation(&path, discovered.as_deref(), now_ms).status()
     }
 
     fn mutate_dictionary(
@@ -723,6 +726,16 @@ impl LocalStore {
 pub enum ShellConfigError {
     Language,
     Shortcut(ShortcutError),
+}
+
+fn host_aws_config() -> Option<String> {
+    let home = std::env::var_os("HOME")?;
+    let path = PathBuf::from(home).join(".aws/config");
+    let meta = std::fs::metadata(&path).ok()?;
+    if !meta.is_file() || meta.len() > 16_384 {
+        return None;
+    }
+    std::fs::read_to_string(path).ok()
 }
 
 pub fn block_code(reason: StartBlock) -> &'static str {

@@ -2,8 +2,9 @@ use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use cloud_policy::{
-    inspect, load_foundation, local_dictation_available, parse_foundation,
-    planning_rates_are_unverified, FakeTransport, Foundation, FoundationDeny, CANDIDATE_MODEL,
+    discover_profile_name, inspect, live_dispatch_allowed, load_foundation,
+    local_dictation_available, parse_foundation, planning_rates_are_unverified, FakeTransport,
+    Foundation, FoundationDeny, CANDIDATE_MODEL,
 };
 
 fn ready() -> Foundation {
@@ -121,4 +122,27 @@ fn a_missing_file_keeps_the_foundation_incomplete() {
     assert_eq!(loaded.profile_name.as_deref(), Some("voxdraft-dev"));
     assert_eq!(inspect(&loaded), Err(FoundationDeny::ExpiredProfile));
     assert!(!loaded.status().ready);
+}
+
+#[test]
+fn config_headers_can_name_a_profile_without_reading_secrets() {
+    let secret = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY";
+    let config = format!(
+        "[default]\naws_secret_access_key={secret}\nregion=us-east-1\n[profile voxdraft-dev]\nregion=us-east-1\n"
+    );
+    assert_eq!(
+        discover_profile_name(None, Some(&config)).as_deref(),
+        Some("voxdraft-dev")
+    );
+    assert_eq!(
+        discover_profile_name(Some("from-env"), Some(&config)).as_deref(),
+        Some("from-env")
+    );
+    assert_eq!(
+        discover_profile_name(None, Some("[default]\nregion=us-east-1\n")).as_deref(),
+        Some("default")
+    );
+    let rendered = format!("{:?}", discover_profile_name(None, Some(&config)));
+    assert!(!rendered.contains(secret));
+    assert!(!live_dispatch_allowed(&ready()));
 }

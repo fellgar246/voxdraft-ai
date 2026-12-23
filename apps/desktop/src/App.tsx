@@ -655,6 +655,7 @@ function Privacy({ client }: { client: DesktopClient }) {
             <p>{`Content logging ${budget.logging}`}</p>
             <p>{`Candidate ${budget.candidateModel} from ${budget.candidateRegion}`}</p>
             <p>The foundation is incomplete. Paid calls stay disabled.</p>
+            <p>Live AWS inspection is pending.</p>
           </>
         ) : null}
         <button

@@ -14,9 +14,15 @@ mod ledger;
 
 pub use consent::{Consent, ConsentError};
 pub use foundation::{
-    inspect, load_foundation, parse_foundation, planning_rates_are_unverified, Foundation,
-    FoundationDeny, FoundationStatus, CANDIDATE_MODEL, CANDIDATE_REGION,
+    discover_profile_name, inspect, load_foundation, parse_foundation,
+    planning_rates_are_unverified, Foundation, FoundationDeny, FoundationStatus, CANDIDATE_MODEL,
+    CANDIDATE_REGION,
 };
+
+/// Live AWS dispatch stays closed in this build.
+pub fn live_dispatch_allowed(_foundation: &Foundation) -> bool {
+    false
+}
 pub use gate::{attempt_send, prepare, Attempt, Deny, FakeTransport};
 pub use ledger::{
     billing_month, Ledger, LedgerError, MonthAccount, Reservation, BUDGET_MICRO_USD,
