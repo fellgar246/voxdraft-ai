@@ -16,6 +16,7 @@ struct DeviceState {
     hardware: bool,
     opens: usize,
     failed: bool,
+    discarded: bool,
     sink: Arc<Mutex<InputSink>>,
     stream: Option<InputStream>,
     samples: SampleSlot,
@@ -33,6 +34,7 @@ impl DeviceCapture {
                 hardware,
                 opens: 0,
                 failed: false,
+                discarded: false,
                 sink: Arc::new(Mutex::new(InputSink::new(48_000, 1))),
                 stream: None,
                 samples,
@@ -54,15 +56,24 @@ impl DeviceCapture {
         self.inner.lock().map(|state| state.failed).unwrap_or(true)
     }
 
+    pub fn discarded(&self) -> bool {
+        self.inner
+            .lock()
+            .map(|state| state.discarded)
+            .unwrap_or(false)
+    }
+
     fn close_stream(state: &mut DeviceState) {
         state.stream = None;
         if let Ok(mut sink) = state.sink.lock() {
             if sink.overflow {
                 state.samples.store(Vec::new());
+                state.discarded = true;
             } else {
                 state
                     .samples
                     .store(normalise(&sink.frames, sink.rate, sink.channels));
+                state.discarded = false;
             }
             sink.frames.clear();
             sink.overflow = false;
@@ -81,6 +92,7 @@ impl CaptureDevice for DeviceCapture {
         }
         state.opens = state.opens.saturating_add(1);
         state.failed = false;
+        state.discarded = false;
         if !state.hardware {
             return;
         }

@@ -14,8 +14,8 @@ mod shortcut;
 
 pub use classify::{classify_target, FieldFacts};
 pub use ipc::{handle_json, window_role};
-pub use native::{listen_hotkey, HotKeyEvent};
+pub use native::{listen_hotkey, set_cancel_hotkey, HotKeyEvent};
 pub use probes::{live_snapshot, FailClosedProbes, Probes, PromptState};
 pub use shell::DesktopShell;
-pub use shortcut::{configure_shortcut, ShortcutBook, ShortcutError};
+pub use shortcut::{configure_shortcut, ShortcutBook, ShortcutError, DEFAULT_SHORTCUT};
 pub use voice_core::{Access, TargetKind};

@@ -56,7 +56,12 @@ impl FailClosedProbes {
 }
 
 /// Live snapshot used by the production shell. A failed native read stays closed.
-pub fn live_snapshot() -> (Probes, PromptState, PromptState, crate::native::FocusIds) {
+pub fn live_snapshot() -> (
+    Probes,
+    PromptState,
+    PromptState,
+    crate::native::FocusInspection,
+) {
     let microphone = native::microphone_prompt();
     let accessibility = native::accessibility_prompt();
     let inspected = native::inspect_focus(accessibility == PromptState::Granted);
@@ -73,7 +78,7 @@ pub fn live_snapshot() -> (Probes, PromptState, PromptState, crate::native::Focu
         accessibility: accessibility.access(),
         target: classify_target(&facts),
     };
-    (probes, microphone, accessibility, inspected.ids)
+    (probes, microphone, accessibility, inspected)
 }
 
 pub fn prompt_from_access(access: Access) -> PromptState {

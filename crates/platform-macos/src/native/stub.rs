@@ -23,6 +23,18 @@ pub fn inspect_focus(_trusted: bool) -> FocusInspection {
     FocusInspection::default()
 }
 
+pub fn frontmost_pid() -> i32 {
+    0
+}
+
+pub fn restore_frontmost(_pid: i32) -> bool {
+    false
+}
+
+pub fn session_locked() -> bool {
+    false
+}
+
 pub fn write_pasteboard(_text: &str) -> bool {
     false
 }
@@ -36,5 +48,9 @@ pub fn start_input(_sink: std::sync::Arc<std::sync::Mutex<InputSink>>) -> Option
 }
 
 pub fn listen_hotkey(_binding: &str, _sink: std::sync::mpsc::Sender<super::HotKeyEvent>) -> bool {
+    false
+}
+
+pub fn set_cancel_hotkey(_enabled: bool) -> bool {
     false
 }

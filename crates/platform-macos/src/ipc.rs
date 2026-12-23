@@ -298,6 +298,9 @@ fn public_message<C: Clock>(shell: &DesktopShell<C>) -> String {
         }
         return "Microphone access is off. Recording stays closed.".to_string();
     }
+    if shell.capture_discarded() {
+        return "The recording was discarded. Try again.".to_string();
+    }
     match probes.target {
         TargetKind::Secure => "This field is blocked. VoxDraft will not record here.".to_string(),
         TargetKind::Excluded => "This app is excluded. Recording stays closed.".to_string(),

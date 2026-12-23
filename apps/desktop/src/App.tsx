@@ -180,7 +180,7 @@ function HomeScreen({
     <>
       <p className="tag">{readiness.tag}</p>
       <h1>{readiness.title}</h1>
-      <p>Hold {status.shortcut || "the shortcut"} to speak. Release to finish.</p>
+      <p>Hold {shortcutLabel(status.shortcut)} to speak. Release to finish.</p>
       <p role="status">{activity ?? status.message}</p>
       <PermissionRows status={status} client={client} onStatus={onStatus} />
       <article className="card">
@@ -219,10 +219,10 @@ function HomeScreen({
           pending === "stop" ? (
             <button
               type="button"
-              disabled={pending !== null || status.state === "decoding"}
+              disabled={pending === "stop" || status.state === "decoding"}
               aria-busy={pending === "stop" || status.state === "decoding"}
               onClick={() => {
-                if (pending !== null || status.state !== "recording") {
+                if (pending === "stop" || status.state !== "recording") {
                   return;
                 }
                 setPending("stop");
@@ -790,6 +790,31 @@ function wait(ms: number): Promise<void> {
   });
 }
 
+function reviewResult(
+  action: "accept" | "copy" | "discard",
+  result: { code?: string; result?: string; recovery?: string },
+): string {
+  if (result.code === "TARGET_CHANGED" || result.recovery === "copy") {
+    return "Insertion is unavailable. Copy the text.";
+  }
+  if (result.code === "WRITE_UNKNOWN") {
+    return "The write could not be confirmed. Copy the text. Accept will not retry.";
+  }
+  if (result.code) {
+    return "That review action was refused. Copy the text if it is still visible.";
+  }
+  if (action === "copy" || result.result === "copied") {
+    return "Copied. Nothing was inserted automatically.";
+  }
+  if (action === "discard" || result.result === "discarded") {
+    return "Discarded. Nothing was inserted.";
+  }
+  if (result.result === "written") {
+    return "Inserted once into the original field.";
+  }
+  return "Accept inserts once if the original field is unchanged. Otherwise copy the text.";
+}
+
 function useReducedMotion(): boolean {
   const [reduced, setReduced] = useState(false);
   useEffect(() => {
@@ -939,6 +964,7 @@ function capsuleLabel(status: PublicStatus | null): string {
 function Review({ client }: { client: DesktopClient }) {
   const [original, setOriginal] = useState("");
   const [note, setNote] = useState("Loading review…");
+  const [busy, setBusy] = useState(false);
   useEffect(() => {
     let cancelled = false;
     const refresh = () => {
@@ -952,7 +978,11 @@ function Review({ client }: { client: DesktopClient }) {
           return;
         }
         setOriginal(result.original);
-        setNote("Accept inserts once if the original field is unchanged. Otherwise copy the text.");
+        setNote((current) =>
+          current === "Loading review…"
+            ? "Accept inserts once if the original field is unchanged. Otherwise copy the text."
+            : current,
+        );
       });
     };
     refresh();
@@ -962,18 +992,30 @@ function Review({ client }: { client: DesktopClient }) {
       window.clearInterval(timer);
     };
   }, [client]);
+  const resolve = (action: "accept" | "copy" | "discard") => {
+    if (busy) {
+      return;
+    }
+    setBusy(true);
+    void client
+      .resolveReview({ action })
+      .then((result) => {
+        setNote(reviewResult(action, result));
+      })
+      .finally(() => setBusy(false));
+  };
   return (
     <section className="review">
       <h1>Review your text</h1>
       <p role="status">{note}</p>
       <div className="row">
-        <button type="button" className="primary" onClick={() => void client.resolveReview({ action: "accept" })}>
+        <button type="button" className="primary" disabled={busy} onClick={() => resolve("accept")}>
           Accept
         </button>
-        <button type="button" onClick={() => void client.resolveReview({ action: "copy" })}>
+        <button type="button" disabled={busy} onClick={() => resolve("copy")}>
           Copy
         </button>
-        <button type="button" onClick={() => void client.resolveReview({ action: "discard" })}>
+        <button type="button" disabled={busy} onClick={() => resolve("discard")}>
           Discard
         </button>
       </div>
@@ -987,4 +1029,25 @@ function Review({ client }: { client: DesktopClient }) {
       </label>
     </section>
   );
+}
+
+function shortcutLabel(binding: string): string {
+  if (!binding) {
+    return "the shortcut";
+  }
+  return binding
+    .split("+")
+    .map((part) => {
+      if (part === "alt") {
+        return "option";
+      }
+      if (part === "meta") {
+        return "command";
+      }
+      if (part === "ctrl") {
+        return "control";
+      }
+      return part;
+    })
+    .join("+");
 }

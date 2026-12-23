@@ -7,7 +7,7 @@ pub struct ShortcutBook {
 impl Default for ShortcutBook {
     fn default() -> Self {
         Self {
-            binding: Some("alt+space".to_string()),
+            binding: Some(DEFAULT_SHORTCUT.to_string()),
         }
     }
 }
@@ -85,6 +85,48 @@ fn conflict_owner(binding: &str) -> Option<String> {
     }
 }
 
+/// Default hold-to-talk binding. The Mac Option key is stored as `alt`.
+pub const DEFAULT_SHORTCUT: &str = "alt+space";
+
+pub fn key_code(binding: &str) -> Option<(u32, u32)> {
+    let mut modifiers = 0;
+    let mut key = "";
+    for part in binding.split('+') {
+        match part {
+            "alt" => modifiers |= 0x0800,
+            "meta" => modifiers |= 0x0100,
+            "shift" => modifiers |= 0x0200,
+            "ctrl" => modifiers |= 0x1000,
+            other => key = other,
+        }
+    }
+    let code = match key {
+        "space" => 49,
+        "a" => 0,
+        "d" => 2,
+        "s" => 1,
+        _ => return None,
+    };
+    Some((code, modifiers))
+}
+
+pub fn event_matches(binding: &str, keycode: u32, flags: u64) -> bool {
+    let Some((code, modifiers)) = key_code(binding) else {
+        return false;
+    };
+    if keycode != code {
+        return false;
+    }
+    let alt = flags & 0x0008_0000 != 0;
+    let meta = flags & 0x0010_0000 != 0;
+    let shift = flags & 0x0002_0000 != 0;
+    let ctrl = flags & 0x0004_0000 != 0;
+    alt == (modifiers & 0x0800 != 0)
+        && meta == (modifiers & 0x0100 != 0)
+        && shift == (modifiers & 0x0200 != 0)
+        && ctrl == (modifiers & 0x1000 != 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,5 +155,17 @@ mod tests {
         assert!(configure_shortcut(&mut book, "  ").is_err());
         assert!(configure_shortcut(&mut book, "ctrl+shift+d").is_ok());
         assert_eq!(book.binding(), "ctrl+shift+d");
+    }
+
+    #[test]
+    fn option_space_matches_only_that_chord() {
+        assert!(event_matches("alt+space", 49, 0x0008_0000));
+        assert!(!event_matches("alt+space", 49, 0));
+        assert!(!event_matches("ctrl+shift+space", 49, 0x0008_0000));
+        assert!(event_matches(
+            "ctrl+shift+space",
+            49,
+            0x0004_0000 | 0x0002_0000
+        ));
     }
 }

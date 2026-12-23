@@ -3,8 +3,11 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 
-use platform_macos::{handle_json, listen_hotkey, window_role, DesktopShell, HotKeyEvent};
-use tauri::{AppHandle, Manager};
+use platform_macos::{
+    handle_json, listen_hotkey, set_cancel_hotkey, window_role, DesktopShell, HotKeyEvent,
+    DEFAULT_SHORTCUT,
+};
+use tauri::{AppHandle, Manager, PhysicalPosition};
 use voice_core::SystemClock;
 
 struct AppState {
@@ -52,8 +55,17 @@ fn denied() -> String {
 }
 
 fn sync_windows(app: &AppHandle, phase: &str) {
+    static LAST_PHASE: Mutex<String> = Mutex::new(String::new());
+    if let Ok(mut last) = LAST_PHASE.lock() {
+        if last.as_str() == phase {
+            return;
+        }
+        *last = phase.to_string();
+    }
+    let _ = set_cancel_hotkey(phase == "recording");
     if let Some(overlay) = app.get_webview_window("overlay") {
         if phase == "recording" || phase == "decoding" {
+            place_overlay(&overlay);
             let _ = overlay.show();
         } else {
             let _ = overlay.hide();
@@ -62,10 +74,24 @@ fn sync_windows(app: &AppHandle, phase: &str) {
     if let Some(review) = app.get_webview_window("review") {
         if phase == "reviewing" {
             let _ = review.show();
+            let _ = review.set_focus();
         } else {
             let _ = review.hide();
         }
     }
+}
+
+fn place_overlay(overlay: &tauri::WebviewWindow) {
+    let Ok(Some(monitor)) = overlay.current_monitor() else {
+        return;
+    };
+    let scale = monitor.scale_factor();
+    let size = monitor.size();
+    let width = 300.0 * scale;
+    let height = 48.0 * scale;
+    let x = ((size.width as f64) - width) / 2.0;
+    let y = (size.height as f64) - height - (48.0 * scale);
+    let _ = overlay.set_position(PhysicalPosition::new(x.max(0.0), y.max(0.0)));
 }
 
 fn poll_session(app: AppHandle) {
@@ -77,6 +103,8 @@ fn poll_session(app: AppHandle) {
         let Ok(mut shell) = state.shell.lock() else {
             continue;
         };
+        shell.observe_lock();
+        shell.observe_capture_access();
         shell.drain_decode();
         let phase = shell.phase_name().to_string();
         drop(shell);
@@ -106,7 +134,7 @@ pub fn run() {
                 .shell
                 .lock()
                 .map(|shell| shell.shortcut().to_string())
-                .unwrap_or_else(|_| "alt+space".to_string());
+                .unwrap_or_else(|_| DEFAULT_SHORTCUT.to_string());
             let _ = listen_hotkey(&binding, tx);
             let handle = app.handle().clone();
             thread::spawn(move || {
@@ -123,6 +151,9 @@ pub fn run() {
                         }
                         HotKeyEvent::Released => {
                             let _ = shell.release_shortcut();
+                        }
+                        HotKeyEvent::Cancelled => {
+                            let _ = shell.cancel();
                         }
                     }
                     shell.drain_decode();

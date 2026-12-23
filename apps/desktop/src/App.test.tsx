@@ -272,6 +272,29 @@ describe("desktop shell", () => {
     expect(desktop.resolveReview).toHaveBeenCalledWith({ action: "copy" });
   });
 
+  it("shows copy recovery when review accept cannot insert", async () => {
+    const desktop = client({
+      readReview: vi.fn(async () => ({ original: "Buenos días" })),
+      resolveReview: vi.fn(async () => ({ code: "TARGET_CHANGED", recovery: "copy" })),
+    });
+    render(<App client={desktop} view="review" />);
+    expect(await screen.findByDisplayValue("Buenos días")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+    expect(await screen.findByText("Insertion is unavailable. Copy the text.")).toBeTruthy();
+    expect(desktop.resolveReview).toHaveBeenCalledWith({ action: "accept" });
+  });
+
+  it("confirms an explicit review copy", async () => {
+    const desktop = client({
+      readReview: vi.fn(async () => ({ original: "Buenos días" })),
+      resolveReview: vi.fn(async () => ({ result: "copied" })),
+    });
+    render(<App client={desktop} view="review" />);
+    expect(await screen.findByDisplayValue("Buenos días")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    expect(await screen.findByText("Copied. Nothing was inserted automatically.")).toBeTruthy();
+  });
+
   it("shows spend and keeps local dictation when cloud consent is refused", async () => {
     const desktop = client({
       getBudget: vi.fn(async () =>

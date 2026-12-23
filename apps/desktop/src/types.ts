@@ -44,6 +44,7 @@ export interface CommandResult {
   message?: string;
   original?: string;
   result?: string;
+  recovery?: string;
 }
 
 export interface DesktopClient {

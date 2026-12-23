@@ -69,6 +69,8 @@ pub struct DesktopShell<C: Clock> {
     language: String,
     focus_window: u64,
     focus_field: u64,
+    focus_pid: i32,
+    origin_pid: i32,
     clipboard: String,
     responses: BTreeMap<String, String>,
     store: LocalStore,
@@ -91,7 +93,7 @@ impl Recogniser for IdleRecogniser {
 impl DesktopShell<SystemClock> {
     /// `data_dir` is chosen by the host. A missing directory leaves stores closed.
     pub fn production(data_dir: Option<&Path>) -> Self {
-        let (probes, microphone_prompt, accessibility_prompt, ids) = live_snapshot();
+        let (probes, microphone_prompt, accessibility_prompt, inspected) = live_snapshot();
         let samples = SampleSlot::default();
         let models = data_dir.map(|dir| Arc::new(Mutex::new(ModelHost::open(dir, true))));
         let recogniser: Box<dyn Recogniser> = match &models {
@@ -115,8 +117,9 @@ impl DesktopShell<SystemClock> {
         shell.models = models;
         shell.microphone_prompt = microphone_prompt;
         shell.accessibility_prompt = accessibility_prompt;
-        shell.focus_window = ids.window;
-        shell.focus_field = ids.field;
+        shell.focus_window = inspected.ids.window;
+        shell.focus_field = inspected.ids.field;
+        shell.focus_pid = inspected.pid;
         shell
     }
 }
@@ -171,6 +174,8 @@ impl<C: Clock> DesktopShell<C> {
             language: "es".to_string(),
             focus_window: 1,
             focus_field: 1,
+            focus_pid: 0,
+            origin_pid: 0,
             clipboard: "CLIPBOARD_KEEP".to_string(),
             responses: BTreeMap::new(),
             store: open_store(data_dir),
@@ -195,12 +200,13 @@ impl<C: Clock> DesktopShell<C> {
         if !self.live {
             return;
         }
-        let (probes, microphone_prompt, accessibility_prompt, ids) = live_snapshot();
+        let (probes, microphone_prompt, accessibility_prompt, inspected) = live_snapshot();
         self.probes = probes;
         self.microphone_prompt = microphone_prompt;
         self.accessibility_prompt = accessibility_prompt;
-        self.focus_window = ids.window;
-        self.focus_field = ids.field;
+        self.focus_window = inspected.ids.window;
+        self.focus_field = inspected.ids.field;
+        self.focus_pid = inspected.pid;
         if let CapturePort::Device(capture) = &self.capture {
             capture.set_granted(probes.microphone == voice_core::Access::Granted);
         }
@@ -214,6 +220,13 @@ impl<C: Clock> DesktopShell<C> {
                 .filter(|event| matches!(event, CaptureEvent::Open { .. }))
                 .count(),
             CapturePort::Device(capture) => capture.opens(),
+        }
+    }
+
+    pub fn capture_discarded(&self) -> bool {
+        match &self.capture {
+            CapturePort::Memory(_) => false,
+            CapturePort::Device(capture) => capture.discarded(),
         }
     }
 
@@ -285,6 +298,10 @@ impl<C: Clock> DesktopShell<C> {
         self.coordinator.release()
     }
 
+    pub fn cancel(&mut self) -> CommandOutput {
+        self.coordinator.cancel()
+    }
+
     pub fn drain_decode(&mut self) {
         while self.coordinator.try_completion() {}
     }
@@ -306,6 +323,7 @@ impl<C: Clock> DesktopShell<C> {
     }
 
     pub fn accept_insertion(&mut self) -> &'static str {
+        self.restore_origin();
         self.refresh();
         match self.coordinator.recheck_focus(self.snapshot()) {
             CommandOutput::Discarded => "discarded",
@@ -358,6 +376,23 @@ impl<C: Clock> DesktopShell<C> {
         self.coordinator.lock();
     }
 
+    pub fn observe_lock(&mut self) {
+        if self.live && native::session_locked() {
+            self.lock_session();
+        }
+    }
+
+    pub fn observe_capture_access(&mut self) {
+        if !self.live {
+            return;
+        }
+        self.refresh();
+        if self.probes.microphone != voice_core::Access::Granted && self.phase_name() == "recording"
+        {
+            self.coordinator.cancel();
+        }
+    }
+
     pub fn expire_review(&mut self) {
         self.coordinator.expire_review();
     }
@@ -365,6 +400,7 @@ impl<C: Clock> DesktopShell<C> {
     fn note_start(&mut self, output: CommandOutput) -> CommandOutput {
         if matches!(output, CommandOutput::Empty) {
             let snapshot = self.snapshot();
+            self.origin_pid = self.focus_pid;
             self.coordinator.bind_focus(snapshot);
             if let CapturePort::Device(capture) = &self.capture {
                 if capture.failed() {
@@ -387,6 +423,24 @@ impl<C: Clock> DesktopShell<C> {
         FocusIds {
             window: self.focus_window,
             field: self.focus_field,
+        }
+    }
+
+    fn restore_origin(&mut self) {
+        if !self.live || self.origin_pid <= 0 {
+            return;
+        }
+        if native::frontmost_pid() == self.origin_pid {
+            return;
+        }
+        if !native::restore_frontmost(self.origin_pid) {
+            return;
+        }
+        for _ in 0..20 {
+            if native::frontmost_pid() == self.origin_pid {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
         }
     }
 
