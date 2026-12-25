@@ -45,6 +45,10 @@ pub fn check_workflow(workflow: &str) -> Result<(), String> {
         workflow.contains("check-package"),
         "macOS lane must check package inputs",
     )?;
+    require(
+        workflow.contains("scan-public"),
+        "classify must scan the public tree",
+    )?;
 
     for job in [
         "classify:",

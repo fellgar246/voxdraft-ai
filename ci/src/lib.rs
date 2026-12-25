@@ -11,6 +11,7 @@ mod diff;
 #[cfg(test)]
 mod foundation;
 mod package;
+mod public;
 mod scope;
 mod workflow;
 
@@ -21,6 +22,7 @@ pub use classify::{
 };
 pub use diff::{parse_diff_z, DiffParseError};
 pub use package::{check_package_inputs, forbidden_bundle_path};
+pub use public::{forbidden_public_path, scan_public};
 pub use scope::{portable_scope, PortablePackage, PortableScope};
 pub use workflow::check_workflow;
 

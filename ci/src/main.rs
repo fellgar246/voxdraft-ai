@@ -5,7 +5,7 @@ use std::process::{Command, ExitCode};
 
 use voxdraft_ci::{
     check_package_inputs, check_workflow, classify, is_allowlisted_doc, parse_diff_z,
-    portable_scope, DiffInput, Lane, PortableScope, WORKFLOW_YML,
+    portable_scope, scan_public, DiffInput, Lane, PortableScope, WORKFLOW_YML,
 };
 
 const TAURI_CONF: &str = include_str!("../../apps/desktop/src-tauri/tauri.conf.json");
@@ -38,9 +38,52 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Some("scan-public") => scan_public_command(),
         _ => {
-            eprintln!("usage: voxdraft-ci classify | check-workflow | check-package");
+            eprintln!("usage: voxdraft-ci classify | check-workflow | check-package | scan-public");
             ExitCode::from(2)
+        }
+    }
+}
+
+fn scan_public_command() -> ExitCode {
+    let Some(root) = git_stdout(&["rev-parse", "--show-toplevel"]) else {
+        eprintln!("unreadable repository root");
+        return ExitCode::from(1);
+    };
+    let root = String::from_utf8_lossy(&root).trim().to_string();
+    if std::env::set_current_dir(&root).is_err() {
+        eprintln!("unreadable repository root");
+        return ExitCode::from(1);
+    }
+    let Some(listed) = git_stdout(&["ls-files", "-z"]) else {
+        eprintln!("unreadable tracked paths");
+        return ExitCode::from(1);
+    };
+    let paths: Vec<String> = listed
+        .split(|byte| *byte == 0)
+        .filter(|path| !path.is_empty())
+        .map(|path| String::from_utf8_lossy(path).into_owned())
+        .collect();
+    let mut files = Vec::new();
+    for path in &paths {
+        let Ok(bytes) = std::fs::read(path) else {
+            eprintln!("unreadable tracked file");
+            return ExitCode::from(1);
+        };
+        if bytes.contains(&0) {
+            continue;
+        }
+        files.push((path.clone(), String::from_utf8_lossy(&bytes).into_owned()));
+    }
+    match scan_public(&paths, &files) {
+        Ok(()) => {
+            println!("public scan ok");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::from(1)
         }
     }
 }

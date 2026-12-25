@@ -5,3 +5,11 @@ apps/desktop/src-tauri/target
 **/bundle
 **/*.rs.bk
 .DS_Store
+.env
+.env.*
+**/.aws/
+**/credentials
+**/*.pem
+**/*.ggml
+**/ggml-*.bin
+cloud-foundation.txt

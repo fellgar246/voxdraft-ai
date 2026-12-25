@@ -29,6 +29,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - run: cargo run --quiet --locked -p voxdraft-ci -- check-workflow
+      - run: cargo run --quiet --locked -p voxdraft-ci -- scan-public
       - id: classify
         env:
           BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
