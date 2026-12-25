@@ -44,4 +44,6 @@ Continuous integration does not download speech models, call cloud APIs, sign bu
 
 A local macOS `.app` can be built with `apps/desktop/src-tauri/package-macos.sh`. That script is manual. It refuses to run in CI, selects a working Xcode macOS SDK when `SDKROOT` is unset, scans the bundle for credentials and model weights, and does not sign, notarize, or publish. A local bundle is not a signed beta. `apps/desktop/src-tauri/check-distribution.sh` refuses distribution unless a Developer ID Application signature is verified. Device checks on a packaged build stay pending.
 
+Local continuation on this Mac uses the ad-hoc package for personal inspection and dogfooding. A signed beta, notarisation, and distribution to other Macs stay pending until a Developer ID Application identity exists and the signed artefact is verified. Gatekeeper stays enabled. The crate license stays unlicensed.
+
 Native desktop compilation on this Mac needs the Xcode SDK. If `xcrun --show-sdk-path` resolves to a Command Line Tools SDK that cannot link, export `SDKROOT` from `xcrun --sdk macosx --show-sdk-path` before `cargo check -p voxdraft-desktop` or a local Tauri build. Launch a produced bundle with `open` on `VoxDraft.app`. The packaged app does not need a Vite server.

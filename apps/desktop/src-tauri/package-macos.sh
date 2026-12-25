@@ -45,4 +45,5 @@ fi
 
 "$desktop/src-tauri/inspect-bundle.sh" "$bundle"
 echo "local bundle ready for inspection: $bundle"
+echo "this ad-hoc package is for local use on this Mac"
 echo "signing, notarisation, distribution, and the physical pilot stay pending"
