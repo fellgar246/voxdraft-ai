@@ -322,6 +322,7 @@ describe("desktop shell", () => {
     expect(screen.getByText("Live AWS inspection is pending.")).toBeTruthy();
     expect(screen.queryByText(/aws_secret/i)).toBeNull();
     expect(screen.getByText(/It is not a signed beta/i)).toBeTruthy();
+    expect(screen.getByText(/Distribution stays refused until a Developer ID signature is verified/i)).toBeTruthy();
     expect(screen.getByText(/physical device checks stay pending/i)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Review cloud consent" }));
     expect(await screen.findByText(/Paid calls are disabled/i)).toBeTruthy();

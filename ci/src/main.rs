@@ -4,8 +4,9 @@ use std::io::Write;
 use std::process::{Command, ExitCode};
 
 use voxdraft_ci::{
-    check_package_inputs, check_workflow, classify, is_allowlisted_doc, parse_diff_z,
-    portable_scope, scan_public, DiffInput, Lane, PortableScope, WORKFLOW_YML,
+    check_distribution, check_package_inputs, check_workflow, classify, is_allowlisted_doc,
+    parse_diff_z, portable_scope, scan_public, signature_kind_from_codesign, DiffInput,
+    DistributionEvidence, Lane, PortableScope, WORKFLOW_YML,
 };
 
 const TAURI_CONF: &str = include_str!("../../apps/desktop/src-tauri/tauri.conf.json");
@@ -39,11 +40,62 @@ fn main() -> ExitCode {
             }
         }
         Some("scan-public") => scan_public_command(),
+        Some("check-distribution") => check_distribution_command(),
         _ => {
-            eprintln!("usage: voxdraft-ci classify | check-workflow | check-package | scan-public");
+            eprintln!(
+                "usage: voxdraft-ci classify | check-workflow | check-package | scan-public | check-distribution"
+            );
             ExitCode::from(2)
         }
     }
+}
+
+fn check_distribution_command() -> ExitCode {
+    let bundle = env::args().nth(2).unwrap_or_default();
+    if bundle.is_empty() {
+        eprintln!("usage: voxdraft-ci check-distribution path/to/VoxDraft.app");
+        return ExitCode::from(2);
+    }
+    let identity_list = command_stdout("security", &["find-identity", "-v", "-p", "codesigning"])
+        .unwrap_or_default();
+    let codesign_info =
+        command_stderr_or_stdout("codesign", &["-dv", "--verbose=2", &bundle]).unwrap_or_default();
+    let verify_ok = Command::new("codesign")
+        .args(["--verify", "--deep", "--strict", &bundle])
+        .output()
+        .map(|output| output.status.success())
+        .unwrap_or(false);
+    let evidence = DistributionEvidence {
+        developer_id_present: identity_list.contains("Developer ID Application"),
+        signature_kind: signature_kind_from_codesign(&codesign_info).to_string(),
+        verify_ok,
+    };
+    match check_distribution(&evidence) {
+        Ok(()) => {
+            println!("signed distribution artefact verified");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn command_stdout(program: &str, args: &[&str]) -> Option<String> {
+    let output = Command::new(program).args(args).output().ok()?;
+    if output.status.success() {
+        Some(String::from_utf8_lossy(&output.stdout).into_owned())
+    } else {
+        None
+    }
+}
+
+fn command_stderr_or_stdout(program: &str, args: &[&str]) -> Option<String> {
+    let output = Command::new(program).args(args).output().ok()?;
+    let mut text = String::from_utf8_lossy(&output.stderr).into_owned();
+    text.push_str(&String::from_utf8_lossy(&output.stdout));
+    Some(text)
 }
 
 fn scan_public_command() -> ExitCode {

@@ -45,4 +45,4 @@ fi
 
 "$desktop/src-tauri/inspect-bundle.sh" "$bundle"
 echo "local bundle ready for inspection: $bundle"
-echo "signing, notarisation, and the physical pilot stay pending"
+echo "signing, notarisation, distribution, and the physical pilot stay pending"
