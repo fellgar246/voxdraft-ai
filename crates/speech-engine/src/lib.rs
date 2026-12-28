@@ -15,6 +15,7 @@
 mod bench;
 mod digest;
 mod install;
+mod pilot;
 mod pins;
 mod score;
 #[cfg(feature = "whisper")]
@@ -30,6 +31,7 @@ pub use install::{
     active_file, catalogue_label, InstallError, Installer, Language, LoadError, LocalModel,
     ModelId, Pilot, Pin, Timing,
 };
+pub use pilot::{median_ms, parse_cues, read_wav, Cue, WavError};
 pub use pins::{digest_hex, published_pins, source_file, source_url, BASE_BYTES, SMALL_BYTES};
 pub use score::{spoken_transcript, technical_hits, wer_ratio, word_error};
 #[cfg(feature = "whisper")]
