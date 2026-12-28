@@ -7,6 +7,7 @@ import type {
   DictionaryEntry,
   DictionarySnapshot,
   PublicStatus,
+  ReviewText,
   TermPreview,
   WritingPreview,
 } from "./types";
@@ -223,6 +224,9 @@ export function createClosedClient(): DesktopClient {
     async requestAccessibility() {
       return { code: "ACCESSIBILITY_DENIED", message: "Accessibility access is off." };
     },
+    async openPrivacySettings() {
+      return { code: "SETTINGS_UNAVAILABLE" };
+    },
     async cancel() {
       current = { ...current, state: "idle" };
       return {};
@@ -341,6 +345,14 @@ export function createTauriClient(): DesktopClient {
         confirmed: true,
       }) as Promise<CommandResult>;
     },
+    async openPrivacySettings(input) {
+      return dispatch({
+        v: 1,
+        requestId: requestId(),
+        command: "open_privacy_settings",
+        action: input.page,
+      }) as Promise<CommandResult>;
+    },
     async cancel() {
       return dispatch({
         v: 1,
@@ -348,14 +360,15 @@ export function createTauriClient(): DesktopClient {
         command: "cancel",
       }) as Promise<CommandResult>;
     },
-    async readReview() {
+    async readReview(input) {
       return dispatch({
         v: 1,
         requestId: requestId(),
         command: "read_review",
         sessionId: "current",
         expectedRevision: 0,
-      }) as Promise<CommandResult>;
+        ...(input?.active ? { active: true } : {}),
+      }) as Promise<ReviewText>;
     },
     async readPractice() {
       return dispatch({
@@ -379,6 +392,8 @@ export function createTauriClient(): DesktopClient {
         requestId: requestId(),
         command: "resolve_review",
         action: input.action,
+        ...(input.text === undefined ? {} : { text: input.text }),
+        ...(input.confirmed ? { confirmed: true } : {}),
       }) as Promise<CommandResult>;
     },
     async getBudget() {

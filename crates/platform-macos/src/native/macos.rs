@@ -19,11 +19,17 @@ use objc2_app_kit::{
 use objc2_foundation::NSString;
 use voice_core::InsertOutcome;
 
-use super::{FocusIds, FocusInspection, InputSink, InputStream};
+use super::{FocusIds, FocusInspection, InputSink, InputStream, PrivacyPage};
 use crate::probes::PromptState;
 
 #[link(name = "AVFoundation", kind = "framework")]
 extern "C" {}
+
+const RTLD_DEFAULT: *mut c_void = -2_isize as *mut c_void;
+
+extern "C" {
+    fn dlsym(handle: *mut c_void, symbol: *const std::ffi::c_char) -> *mut c_void;
+}
 
 #[link(name = "ApplicationServices", kind = "framework")]
 extern "C" {
@@ -68,12 +74,45 @@ pub fn request_microphone() -> PromptState {
     }
 }
 
+/// Opens one fixed page of System Settings. It changes no permission.
+pub fn open_privacy_settings(page: PrivacyPage) -> bool {
+    let url = match page {
+        PrivacyPage::Microphone => {
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+        }
+        PrivacyPage::Accessibility => {
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+        }
+    };
+    std::process::Command::new("/usr/bin/open")
+        .arg(url)
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
 pub fn accessibility_prompt() -> PromptState {
     if unsafe { AXIsProcessTrusted() != 0 } {
         PromptState::Granted
     } else {
         PromptState::Denied
     }
+}
+
+/// macOS 27.3 renamed the page and lets the person choose which apps can be controlled.
+pub fn per_app_accessibility() -> bool {
+    let symbol = c"kAXTrustedCheckTargetAllApplications";
+    !unsafe { dlsym(RTLD_DEFAULT, symbol.as_ptr()) }.is_null()
+}
+
+/// `AXIsProcessTrusted` is already true when one app is allowed. This asks about all of them.
+pub fn controls_every_app() -> bool {
+    if !per_app_accessibility() {
+        return accessibility_prompt() == PromptState::Granted;
+    }
+    let key = CFString::from_static_string("AXTrustedCheckOptionTargetBundleIdentifier");
+    let value = CFString::from_static_string("*");
+    let options = CFDictionary::from_CFType_pairs(&[(key.as_CFType(), value.as_CFType())]);
+    unsafe { AXIsProcessTrustedWithOptions(options.as_concrete_TypeRef()) != 0 }
 }
 
 pub fn request_accessibility() -> PromptState {
@@ -87,10 +126,14 @@ pub fn request_accessibility() -> PromptState {
     accessibility_prompt()
 }
 
-pub fn inspect_focus(trusted: bool) -> FocusInspection {
+/// Reads the app `pid`, or the app in front when none is given.
+pub fn inspect_focus(trusted: bool, pid: Option<i32>) -> FocusInspection {
     let mut inspection = FocusInspection::default();
-    let workspace = NSWorkspace::sharedWorkspace();
-    let Some(app) = workspace.frontmostApplication() else {
+    let app = match pid {
+        Some(pid) => NSRunningApplication::runningApplicationWithProcessIdentifier(pid),
+        None => NSWorkspace::sharedWorkspace().frontmostApplication(),
+    };
+    let Some(app) = app else {
         return inspection;
     };
     inspection.bundle_id = app.bundleIdentifier().map(|value| value.to_string());
@@ -125,11 +168,19 @@ pub fn inspect_focus(trusted: bool) -> FocusInspection {
     inspection
 }
 
-pub fn frontmost_pid() -> i32 {
-    NSWorkspace::sharedWorkspace()
-        .frontmostApplication()
-        .map(|app| app.processIdentifier())
-        .unwrap_or(0)
+/// Asks the app itself. `NSWorkspace` only learns of a change through the main run loop, so a
+/// caller that waits on the main thread would never see it.
+pub fn is_frontmost(pid: i32) -> bool {
+    if pid <= 0 || pid == std::process::id() as i32 {
+        return false;
+    }
+    let app_element = unsafe { AXUIElementCreateApplication(pid) };
+    if app_element.is_null() {
+        return false;
+    }
+    let front = copy_bool(app_element, "AXFrontmost").unwrap_or(false);
+    unsafe { release(app_element) };
+    front
 }
 
 pub fn restore_frontmost(pid: i32) -> bool {
@@ -140,6 +191,14 @@ pub fn restore_frontmost(pid: i32) -> bool {
         return false;
     };
     app.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows)
+}
+
+/// Leaves without running the exit handlers of the linked libraries.
+pub fn exit_now() -> ! {
+    extern "C" {
+        fn _exit(status: i32) -> !;
+    }
+    unsafe { _exit(0) }
 }
 
 pub fn session_locked() -> bool {
@@ -169,19 +228,16 @@ pub fn write_pasteboard(text: &str) -> bool {
     pasteboard.setString_forType(&value, unsafe { NSPasteboardTypeString })
 }
 
-pub fn insert_text(expected: FocusIds, text: &str) -> InsertOutcome {
+/// Writes only into the field where the dictation started, in the app `pid`.
+pub fn insert_text(pid: i32, expected: FocusIds, text: &str) -> InsertOutcome {
     if accessibility_prompt() != PromptState::Granted {
         return InsertOutcome::Refused;
     }
-    let current = inspect_focus(true);
+    let current = inspect_focus(true, Some(pid));
     if current.ids != expected || expected.field == 0 {
         return InsertOutcome::Refused;
     }
-    let workspace = NSWorkspace::sharedWorkspace();
-    let Some(app) = workspace.frontmostApplication() else {
-        return InsertOutcome::Unknown;
-    };
-    let app_element = unsafe { AXUIElementCreateApplication(app.processIdentifier()) };
+    let app_element = unsafe { AXUIElementCreateApplication(pid) };
     if app_element.is_null() {
         return InsertOutcome::Unknown;
     }
@@ -449,7 +505,9 @@ pub fn listen_hotkey(binding: &str, sink: std::sync::mpsc::Sender<super::HotKeyE
         *current = binding.to_string();
     }
     HOTKEY_HELD.store(false, Ordering::SeqCst);
-    if start_event_tap() {
+    // With per-app access macOS lists the tap as enabled but gives it no key from other apps.
+    // The registered hotkey needs no access.
+    if !per_app_accessibility() && start_event_tap() {
         unsafe {
             if !HOTKEY_REF.is_null() {
                 let _ = UnregisterEventHotKey(HOTKEY_REF);
@@ -498,7 +556,15 @@ fn start_event_tap() -> bool {
     unsafe {
         if !TAP_PORT.is_null() {
             CGEventTapEnable(TAP_PORT, true);
-            return true;
+            if CGEventTapIsEnabled(TAP_PORT) {
+                return true;
+            }
+            // The access it was created with is gone.
+            CFMachPortInvalidate(TAP_PORT);
+            CFRelease(TAP_SOURCE);
+            CFRelease(TAP_PORT);
+            TAP_SOURCE = std::ptr::null_mut();
+            TAP_PORT = std::ptr::null_mut();
         }
         let mask = (1u64 << 10) | (1u64 << 11) | (1u64 << 12);
         let port = CGEventTapCreate(1, 0, 0, mask, tap_callback, std::ptr::null_mut());
@@ -512,6 +578,13 @@ fn start_event_tap() -> bool {
         }
         CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes);
         CGEventTapEnable(port, true);
+        // Without access macOS can still return a port that never receives an event.
+        if !CGEventTapIsEnabled(port) {
+            CFMachPortInvalidate(port);
+            CFRelease(source);
+            CFRelease(port);
+            return false;
+        }
         TAP_PORT = port;
         TAP_SOURCE = source;
     }
@@ -686,6 +759,7 @@ extern "C" {
         user_info: *mut c_void,
     ) -> *mut c_void;
     fn CGEventTapEnable(tap: *mut c_void, enable: bool);
+    fn CGEventTapIsEnabled(tap: *mut c_void) -> bool;
     fn CGEventGetIntegerValueField(event: *mut c_void, field: u32) -> i64;
     fn CGEventGetFlags(event: *mut c_void) -> u64;
 }
@@ -697,6 +771,7 @@ extern "C" {
         port: *mut c_void,
         order: isize,
     ) -> *mut c_void;
+    fn CFMachPortInvalidate(port: *mut c_void);
     fn CFRunLoopGetMain() -> *mut c_void;
     fn CFRunLoopAddSource(run_loop: *mut c_void, source: *mut c_void, mode: *const c_void);
     fn CFRelease(cf: *mut c_void);

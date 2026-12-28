@@ -30,6 +30,12 @@ pub struct FocusInspection {
     pub editable: Option<bool>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PrivacyPage {
+    Microphone,
+    Accessibility,
+}
+
 pub fn microphone_prompt() -> PromptState {
     sys::microphone_prompt()
 }
@@ -38,24 +44,40 @@ pub fn request_microphone() -> PromptState {
     sys::request_microphone()
 }
 
+pub fn open_privacy_settings(page: PrivacyPage) -> bool {
+    sys::open_privacy_settings(page)
+}
+
 pub fn accessibility_prompt() -> PromptState {
     sys::accessibility_prompt()
+}
+
+pub fn per_app_accessibility() -> bool {
+    sys::per_app_accessibility()
+}
+
+pub fn controls_every_app() -> bool {
+    sys::controls_every_app()
 }
 
 pub fn request_accessibility() -> PromptState {
     sys::request_accessibility()
 }
 
-pub fn inspect_focus(trusted: bool) -> FocusInspection {
-    sys::inspect_focus(trusted)
+pub fn inspect_focus(trusted: bool, pid: Option<i32>) -> FocusInspection {
+    sys::inspect_focus(trusted, pid)
 }
 
-pub fn frontmost_pid() -> i32 {
-    sys::frontmost_pid()
+pub fn is_frontmost(pid: i32) -> bool {
+    sys::is_frontmost(pid)
 }
 
 pub fn restore_frontmost(pid: i32) -> bool {
     sys::restore_frontmost(pid)
+}
+
+pub fn exit_now() -> ! {
+    sys::exit_now()
 }
 
 pub fn session_locked() -> bool {
@@ -66,8 +88,8 @@ pub fn write_pasteboard(text: &str) -> bool {
     sys::write_pasteboard(text)
 }
 
-pub fn insert_text(expected: FocusIds, text: &str) -> voice_core::InsertOutcome {
-    sys::insert_text(expected, text)
+pub fn insert_text(pid: i32, expected: FocusIds, text: &str) -> voice_core::InsertOutcome {
+    sys::insert_text(pid, expected, text)
 }
 
 pub fn start_input(sink: std::sync::Arc<std::sync::Mutex<InputSink>>) -> Option<InputStream> {

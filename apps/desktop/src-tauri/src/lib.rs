@@ -4,8 +4,8 @@ use std::thread;
 use std::time::Duration;
 
 use platform_macos::{
-    handle_json, listen_hotkey, set_cancel_hotkey, window_role, DesktopShell, HotKeyEvent,
-    DEFAULT_SHORTCUT,
+    exit_now, handle_json, listen_hotkey, set_cancel_hotkey, window_role, DesktopShell,
+    HotKeyEvent, DEFAULT_SHORTCUT,
 };
 use tauri::{AppHandle, Manager, PhysicalPosition};
 use voice_core::SystemClock;
@@ -30,14 +30,34 @@ fn dispatch(window: tauri::Window, state: tauri::State<AppState>, body: String) 
     let phase = shell.phase_name();
     drop(shell);
     if before != after {
-        if let Ok(slot) = HOTKEY_TX.lock() {
-            if let Some(tx) = slot.as_ref() {
-                let _ = listen_hotkey(&after, tx.clone());
-            }
-        }
+        start_shortcut(window.app_handle(), &after);
     }
     sync_windows(window.app_handle(), phase);
     response
+}
+
+/// Call without holding the shell lock. The result is shown on Home when macOS refuses.
+fn start_shortcut(app: &AppHandle, binding: &str) {
+    let sender = HOTKEY_TX.lock().ok().and_then(|slot| slot.clone());
+    let active = sender.is_some_and(|tx| listen_hotkey(binding, tx));
+    if let Some(state) = app.try_state::<AppState>() {
+        if let Ok(mut shell) = state.shell.lock() {
+            shell.set_shortcut_active(active);
+        }
+    }
+}
+
+/// A model that is still loaded makes the normal exit abort. Settings are already on disk.
+fn close_models(app: &AppHandle) {
+    let closed = app.try_state::<AppState>().is_some_and(|state| {
+        state
+            .shell
+            .lock()
+            .is_ok_and(|mut shell| shell.close_models(Duration::from_secs(2)))
+    });
+    if !closed {
+        exit_now();
+    }
 }
 
 fn host_data_dir() -> Option<std::path::PathBuf> {
@@ -104,11 +124,17 @@ fn poll_session(app: AppHandle) {
             thread::sleep(Duration::from_millis(50));
             continue;
         };
-        shell.observe_lock();
-        shell.observe_capture_access();
-        shell.drain_decode();
+        shell.tick();
         let phase = shell.phase_name().to_string();
+        let restart = shell
+            .take_shortcut_restart()
+            .then(|| shell.shortcut().to_string());
         drop(shell);
+        if let Some(binding) = restart {
+            // The listener belongs to the main run loop.
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || start_shortcut(&handle, &binding));
+        }
         sync_windows(&app, &phase);
         thread::sleep(Duration::from_millis(50));
     }
@@ -129,7 +155,7 @@ pub fn run() {
             }
             let (tx, rx) = mpsc::channel();
             if let Ok(mut slot) = HOTKEY_TX.lock() {
-                *slot = Some(tx.clone());
+                *slot = Some(tx);
             }
             let binding = app
                 .state::<AppState>()
@@ -137,7 +163,7 @@ pub fn run() {
                 .lock()
                 .map(|shell| shell.shortcut().to_string())
                 .unwrap_or_else(|_| DEFAULT_SHORTCUT.to_string());
-            let _ = listen_hotkey(&binding, tx);
+            start_shortcut(app.handle(), &binding);
             let handle = app.handle().clone();
             thread::spawn(move || {
                 while let Ok(event) = rx.recv() {
@@ -168,6 +194,11 @@ pub fn run() {
             thread::spawn(move || poll_session(poll));
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("run VoxDraft");
+        .build(tauri::generate_context!())
+        .expect("run VoxDraft")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                close_models(app);
+            }
+        });
 }

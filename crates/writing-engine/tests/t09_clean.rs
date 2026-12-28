@@ -123,3 +123,21 @@ fn an_uncertain_charge_survives_reopen() {
     assert_eq!(reopened.committed_micro("2026-12").unwrap(), 10_000);
     assert!(bedrock_ready().is_err());
 }
+
+#[test]
+fn local_cleanup_keeps_este_when_it_is_a_real_word() {
+    for kept in [
+        "Revisa este archivo.",
+        "Quiero este, no el otro.",
+        "No es este.",
+        "No, este.",
+        "Este cambio va hoy.",
+    ] {
+        assert_eq!(clean_locally(kept), kept);
+    }
+    assert_eq!(
+        clean_locally("Bueno, este, eh, revisa este archivo."),
+        "Bueno, revisa este archivo."
+    );
+    assert_eq!(clean_locally("Este... no borres nada."), "no borres nada.");
+}

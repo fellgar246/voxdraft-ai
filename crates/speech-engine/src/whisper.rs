@@ -49,6 +49,10 @@ impl LocalModel for WhisperRuntime {
         }
         crate::spoken_transcript(&text)
     }
+
+    fn unload(&mut self) {
+        self.context = None;
+    }
 }
 
 fn decode_threads() -> i32 {

@@ -124,6 +124,10 @@ impl CaptureDevice for DeviceCapture {
 
     fn dispose(&mut self, session_id: SessionId, now_ms: u64) {
         self.close(session_id, Generation::new(0), now_ms);
+        // A lock can end a recording. Its audio must not wait for the next one.
+        if let Ok(state) = self.inner.lock() {
+            state.samples.store(Vec::new());
+        }
     }
 }
 
@@ -136,6 +140,9 @@ pub struct InsertJob {
 #[derive(Default)]
 struct InsertState {
     text: Option<String>,
+    #[cfg(test)]
+    seen: Option<String>,
+    pid: i32,
     focus: FocusIds,
     live: bool,
 }
@@ -150,11 +157,33 @@ impl InsertJob {
         }
     }
 
-    pub fn prepare(&self, text: String, focus: FocusIds) {
+    pub fn prepare(&self, text: String, pid: i32, focus: FocusIds) {
         if let Ok(mut state) = self.inner.lock() {
+            #[cfg(test)]
+            {
+                state.seen = Some(text.clone());
+            }
             state.text = Some(text);
+            state.pid = pid;
             state.focus = focus;
         }
+    }
+
+    /// A refused write never takes the text, so the shell drops it afterwards.
+    pub fn clear(&self) {
+        if let Ok(mut state) = self.inner.lock() {
+            state.text = None;
+        }
+    }
+
+    #[cfg(test)]
+    pub fn prepared(&self) -> Option<String> {
+        self.inner.lock().ok()?.seen.clone()
+    }
+
+    #[cfg(test)]
+    pub fn holds_text(&self) -> bool {
+        self.inner.lock().is_ok_and(|state| state.text.is_some())
     }
 }
 
@@ -179,7 +208,7 @@ impl Inserter for NativeInserter {
         if !state.live {
             return InsertOutcome::Refused;
         }
-        native::insert_text(state.focus, &text)
+        native::insert_text(state.pid, state.focus, &text)
     }
 }
 
@@ -195,6 +224,23 @@ fn normalise(frames: &[f32], rate: u32, channels: u8) -> Vec<f32> {
 mod tests {
     use super::*;
     use voice_core::CaptureDevice;
+
+    #[test]
+    fn a_disposed_recording_leaves_no_audio() {
+        let samples = SampleSlot::default();
+        let mut capture = DeviceCapture::new(true, false, samples.clone());
+        let record = |capture: &DeviceCapture| {
+            let state = capture.inner.lock().unwrap();
+            let mut sink = state.sink.lock().unwrap();
+            sink.frames = vec![0.5; 48_000];
+        };
+        record(&capture);
+        capture.close(SessionId::new(1), Generation::new(1), 1);
+        assert!(!samples.take().is_empty());
+        record(&capture);
+        capture.dispose(SessionId::new(2), 2);
+        assert!(samples.take().is_empty());
+    }
 
     #[test]
     fn denied_microphone_does_not_open_the_device() {

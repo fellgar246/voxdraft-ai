@@ -27,7 +27,7 @@ fn lock_clears_the_session_without_touching_retained_records() {
     let mut coordinator = reviewing();
     coordinator.lock();
     assert!(coordinator.session().is_none());
-    assert!(coordinator.copies().is_empty());
+    assert_eq!(coordinator.copy_text(), None);
     let audit = coordinator.audit().join(" ");
     assert!(!audit.contains(SENTINEL));
     assert!(audit.contains("locked"));
@@ -49,5 +49,37 @@ fn review_warns_then_expires_after_five_idle_minutes() {
     let audit = coordinator.audit().join(" ");
     assert!(audit.contains("expired"));
     assert!(!audit.contains(SENTINEL));
-    assert!(coordinator.copies().is_empty());
+    assert_eq!(coordinator.copy_text(), None);
+}
+
+#[test]
+fn activity_restarts_the_idle_time_and_the_warning_is_recorded_once() {
+    let mut coordinator = reviewing();
+    let revision = coordinator.session().unwrap().revision();
+    coordinator.clock_mut().advance(REVIEW_WARN_MS);
+    for _ in 0..20 {
+        coordinator.expire_review();
+    }
+    let warnings = |coordinator: &Coordinator<FakeClock>| {
+        coordinator
+            .audit()
+            .iter()
+            .filter(|entry| *entry == "review_warning")
+            .count()
+    };
+    assert_eq!(warnings(&coordinator), 1);
+
+    coordinator.keep_review();
+    let session = coordinator.session().unwrap();
+    assert!(!session.review_warning());
+    assert_eq!(session.revision(), revision);
+    coordinator.clock_mut().advance(REVIEW_EXPIRE_MS - 1);
+    coordinator.expire_review();
+    assert!(coordinator.session().unwrap().review_warning());
+    assert_eq!(warnings(&coordinator), 2);
+    coordinator.clock_mut().advance(1);
+    coordinator.expire_review();
+    assert!(coordinator.session().is_none());
+    coordinator.keep_review();
+    assert!(coordinator.session().is_none());
 }

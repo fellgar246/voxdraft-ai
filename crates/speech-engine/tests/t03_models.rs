@@ -24,6 +24,8 @@ impl LocalModel for RecordingModel {
     fn transcribe(&mut self, _samples: &[f32], language: Language) -> Option<String> {
         Some(language.as_str().to_string())
     }
+
+    fn unload(&mut self) {}
 }
 
 fn pin_of(bytes: &[u8]) -> Pin {

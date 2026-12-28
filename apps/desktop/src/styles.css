@@ -280,7 +280,22 @@ html[data-view="overlay"] body,
   padding: 32px;
 }
 
+.review .row,
+.review fieldset {
+  margin: 16px 0;
+}
+
+.review-texts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
 @media (max-width: 740px) {
+  .review-texts {
+    grid-template-columns: 1fr;
+  }
+
   .shell {
     display: block;
   }

@@ -24,8 +24,11 @@ export interface PublicStatus {
   accessibility: AccessState;
   microphonePrompt?: PromptState;
   accessibilityPrompt?: PromptState;
+  accessibilityPage?: string;
+  accessibilityScope?: "none" | "selected" | "all";
   target: TargetState;
   shortcut: string;
+  shortcutNotice?: string | null;
   language: string;
   writingMode: WritingMode;
   widerUse: boolean;
@@ -34,6 +37,7 @@ export interface PublicStatus {
   translate: boolean;
   developer: boolean;
   model: "ready" | "unavailable";
+  activeModel?: "base" | "small" | null;
   cloud: "disabled";
   message: string;
   reviewWarning?: boolean;
@@ -47,6 +51,22 @@ export interface CommandResult {
   recovery?: string;
 }
 
+export type ReviewAction =
+  | "accept"
+  | "accept_candidate"
+  | "accept_edit"
+  | "copy"
+  | "copy_candidate"
+  | "copy_edit"
+  | "discard";
+
+export interface ReviewText extends CommandResult {
+  candidate?: string | null;
+  flags?: string[];
+  writingMode?: WritingMode;
+  expiresSoon?: boolean;
+}
+
 export interface DesktopClient {
   getStatus(): Promise<PublicStatus>;
   configure(input: { language: string; shortcut: string }): Promise<CommandResult>;
@@ -54,11 +74,12 @@ export interface DesktopClient {
   stopCapture(): Promise<CommandResult>;
   requestMicrophone(): Promise<CommandResult>;
   requestAccessibility(): Promise<CommandResult>;
+  openPrivacySettings(input: { page: "microphone" | "accessibility" }): Promise<CommandResult>;
   cancel(): Promise<CommandResult>;
-  readReview(): Promise<CommandResult>;
+  readReview(input?: { active: boolean }): Promise<ReviewText>;
   readPractice(): Promise<CommandResult>;
   installModel(input: { model: "base" | "small"; confirmed: boolean }): Promise<CommandResult>;
-  resolveReview(input: { action: "accept" | "copy" | "discard" }): Promise<CommandResult>;
+  resolveReview(input: { action: ReviewAction; confirmed?: boolean; text?: string }): Promise<CommandResult>;
   getBudget(): Promise<Budget>;
   setCloudConsent(input: { enabled: boolean; policyVersion: number }): Promise<CommandResult>;
   previewWriting(input: { mode: WritingMode; original: string }): Promise<WritingPreview>;

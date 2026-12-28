@@ -102,6 +102,8 @@ pub struct LoadError;
 pub trait LocalModel {
     fn load(&mut self, model: ModelId, bytes: &[u8]) -> Result<(), LoadError>;
     fn transcribe(&mut self, samples: &[f32], language: Language) -> Option<String>;
+    /// Frees the loaded model. A later `load` may bring one back.
+    fn unload(&mut self);
 }
 
 struct Staged {
@@ -161,6 +163,13 @@ impl<M: LocalModel> Installer<M> {
         self.active = Some(model);
         self.loaded = true;
         Ok(())
+    }
+
+    /// Frees the model in memory. The verified file stays for the next `reopen`.
+    pub fn close(&mut self) {
+        self.model.unload();
+        self.active = None;
+        self.loaded = false;
     }
 
     pub fn languages(&self) -> &[Language] {
