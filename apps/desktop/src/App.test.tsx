@@ -386,14 +386,14 @@ describe("desktop shell", () => {
     const desktop = client({
       readReview: vi.fn(async () => ({
         original: "Um, no borres um este archivo.",
-        candidate: "no borres este archivo.",
+        candidate: "No borres este archivo.",
         flags: [],
         writingMode: "clean" as const,
       })),
       resolveReview: vi.fn(async () => ({ result: "copied" })),
     });
     render(<App client={desktop} view="review" />);
-    expect(await screen.findByLabelText("Clean")).toHaveProperty("value", "no borres este archivo.");
+    expect(await screen.findByLabelText("Clean")).toHaveProperty("value", "No borres este archivo.");
     expect(screen.getByLabelText("Original")).toHaveProperty("value", "Um, no borres um este archivo.");
     expect(screen.getByText("Removed: Um, um")).toBeTruthy();
     for (const [name, action] of [

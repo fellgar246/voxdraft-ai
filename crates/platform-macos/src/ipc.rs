@@ -1556,7 +1556,7 @@ mod tests {
     #[test]
     fn clean_review_offers_both_texts_and_uses_the_chosen_one() {
         let spoken = "Um, no borres este archivo.";
-        let cleaned = "no borres este archivo.";
+        let cleaned = "No borres este archivo.";
         let mut shell = reviewing(Mode::Clean, spoken);
         let review = review_call(&mut shell, READ);
         assert_eq!(review["original"], spoken);
@@ -1611,7 +1611,7 @@ mod tests {
         review_call(&mut shell, &format!(r#"{ACCEPT_CLEAN},"confirmed":true"#));
         assert_eq!(
             shell.prepared_insert().as_deref(),
-            Some("run this <b>now</b>.")
+            Some("Run this <b>now</b>.")
         );
     }
 
@@ -1803,7 +1803,7 @@ mod tests {
         let mut shell = reviewing(Mode::Clean, "Um, revisa esto.");
         shell.set_writing_mode(Mode::Raw).unwrap();
         shell.hold_shortcut();
-        assert_eq!(review_call(&mut shell, READ)["candidate"], "revisa esto.");
+        assert_eq!(review_call(&mut shell, READ)["candidate"], "Revisa esto.");
     }
 
     #[test]

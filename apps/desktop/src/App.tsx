@@ -1225,12 +1225,15 @@ function Review({ client }: { client: DesktopClient }) {
   );
 }
 
-/** Cleanup only drops words, so walking both texts in order finds each one. */
+/**
+ * Cleanup only drops words, so walking both texts in order finds each one. Case is
+ * ignored because a removed first word passes its capital to the next one.
+ */
 function removedWords(original: string, candidate: string): string[] {
-  const kept = candidate.split(/\s+/);
+  const kept = candidate.toLowerCase().split(/\s+/);
   let next = 0;
   return original.split(/\s+/).filter((word) => {
-    if (word === kept[next]) {
+    if (word.toLowerCase() === kept[next]) {
       next += 1;
       return false;
     }
