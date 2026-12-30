@@ -1,8 +1,11 @@
+mod phase;
+
 use std::sync::mpsc::{self, Sender};
 use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 
+use phase::PhaseWindows;
 use platform_macos::{
     exit_now, handle_json, listen_hotkey, set_cancel_hotkey, window_role, DesktopShell,
     HotKeyEvent, DEFAULT_SHORTCUT,
@@ -15,6 +18,7 @@ struct AppState {
 }
 
 static HOTKEY_TX: Mutex<Option<Sender<HotKeyEvent>>> = Mutex::new(None);
+static WINDOWS: PhaseWindows = PhaseWindows::new();
 
 #[tauri::command]
 fn dispatch(window: tauri::Window, state: tauri::State<AppState>, body: String) -> String {
@@ -27,12 +31,14 @@ fn dispatch(window: tauri::Window, state: tauri::State<AppState>, body: String) 
     let before = shell.shortcut().to_string();
     let response = handle_json(&mut shell, role, &body);
     let after = shell.shortcut().to_string();
-    let phase = shell.phase_name();
+    let changed = WINDOWS.request(shell.phase_name());
     drop(shell);
     if before != after {
         start_shortcut(window.app_handle(), &after);
     }
-    sync_windows(window.app_handle(), phase);
+    if changed {
+        sync_windows(window.app_handle());
+    }
     response
 }
 
@@ -74,14 +80,13 @@ fn denied() -> String {
     .to_string()
 }
 
-fn sync_windows(app: &AppHandle, phase: &str) {
-    static LAST_PHASE: Mutex<String> = Mutex::new(String::new());
-    if let Ok(mut last) = LAST_PHASE.lock() {
-        if last.as_str() == phase {
-            return;
-        }
-        *last = phase.to_string();
-    }
+/// Call without holding the shell lock, after `WINDOWS.request` reports a change.
+fn sync_windows(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || WINDOWS.apply(|phase| show_phase(&handle, phase)));
+}
+
+fn show_phase(app: &AppHandle, phase: &str) {
     let _ = set_cancel_hotkey(phase == "recording");
     if let Some(overlay) = app.get_webview_window("overlay") {
         if phase == "recording" || phase == "decoding" {
@@ -125,7 +130,7 @@ fn poll_session(app: AppHandle) {
             continue;
         };
         shell.tick();
-        let phase = shell.phase_name().to_string();
+        let changed = WINDOWS.request(shell.phase_name());
         let restart = shell
             .take_shortcut_restart()
             .then(|| shell.shortcut().to_string());
@@ -135,7 +140,9 @@ fn poll_session(app: AppHandle) {
             let handle = app.clone();
             let _ = app.run_on_main_thread(move || start_shortcut(&handle, &binding));
         }
-        sync_windows(&app, &phase);
+        if changed {
+            sync_windows(&app);
+        }
         thread::sleep(Duration::from_millis(50));
     }
 }
@@ -185,9 +192,11 @@ pub fn run() {
                         }
                     }
                     shell.drain_decode();
-                    let phase = shell.phase_name().to_string();
+                    let changed = WINDOWS.request(shell.phase_name());
                     drop(shell);
-                    sync_windows(&handle, &phase);
+                    if changed {
+                        sync_windows(&handle);
+                    }
                 }
             });
             let poll = app.handle().clone();
