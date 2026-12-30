@@ -161,6 +161,8 @@ fn class_of(raw: &str) -> Class {
 pub(crate) fn is_ipc(path: &str) -> bool {
     path.starts_with("crates/ipc/")
         || path.starts_with("apps/desktop/src/ipc/")
+        || path == "apps/desktop/src/client.ts"
+        || path == "apps/desktop/src/types.ts"
         || path == "crates/platform-macos/src/ipc.rs"
         || path.starts_with("ipc-fixtures/")
         || path.contains("/ipc-fixtures/")
@@ -169,6 +171,7 @@ pub(crate) fn is_ipc(path: &str) -> bool {
 pub(crate) fn is_native(path: &str) -> bool {
     path == "Cargo.toml"
         || path == "Cargo.lock"
+        || path == "rust-toolchain.toml"
         || path.starts_with("apps/desktop/src-tauri/")
         || path.starts_with("apps/desktop/capabilities/")
         || path.starts_with("crates/platform-macos/")
@@ -300,6 +303,18 @@ mod tests {
         );
         assert_eq!(
             classify_paths(&["apps/desktop/src-tauri/src/lib.rs"]).lanes,
+            BTreeSet::from([Lane::UbuntuPortable, Lane::MacosNative])
+        );
+        assert_eq!(
+            classify_paths(&["apps/desktop/src/client.ts"]).lanes,
+            BTreeSet::from([Lane::UbuntuPortable, Lane::UbuntuUi, Lane::MacosNative])
+        );
+        assert_eq!(
+            classify_paths(&["apps/desktop/src/types.ts"]).lanes,
+            BTreeSet::from([Lane::UbuntuPortable, Lane::UbuntuUi, Lane::MacosNative])
+        );
+        assert_eq!(
+            classify_paths(&["rust-toolchain.toml"]).lanes,
             BTreeSet::from([Lane::UbuntuPortable, Lane::MacosNative])
         );
         assert_eq!(

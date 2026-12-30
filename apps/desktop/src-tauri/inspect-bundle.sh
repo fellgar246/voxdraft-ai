@@ -40,6 +40,16 @@ if find "$bundle" -type f -print | grep -Eiq 'aws_secret|AKIA[0-9A-Z]{16}'; then
   forbid "bundle content looks like a credential"
 fi
 
+# A linker signature covers only the executable. macOS then sees a damaged bundle
+# with another identifier, and its permissions do not attach to VoxDraft.
+if ! codesign --verify --strict "$bundle"; then
+  forbid "bundle signature is not complete"
+fi
+
+if ! codesign -dv "$bundle" 2>&1 | grep -qx "Identifier=com.voxdraft.desktop"; then
+  forbid "bundle signature has another identifier"
+fi
+
 if [ "$fail" -ne 0 ]; then
   exit 1
 fi

@@ -257,5 +257,10 @@ mod tests {
             scope_paths(&["crates/platform-macos/src/ipc.rs"]),
             PortableScope::Packages(BTreeSet::from([PortablePackage::PlatformMacos]))
         );
+        assert_eq!(
+            scope_paths(&["apps/desktop/src/client.ts"]),
+            PortableScope::Packages(BTreeSet::from([PortablePackage::PlatformMacos]))
+        );
+        assert_eq!(scope_paths(&["rust-toolchain.toml"]), PortableScope::All);
     }
 }

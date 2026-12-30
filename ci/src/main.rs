@@ -4,8 +4,9 @@ use std::io::Write;
 use std::process::{Command, ExitCode};
 
 use voxdraft_ci::{
-    check_package_inputs, check_workflow, classify, is_allowlisted_doc, parse_diff_z,
-    portable_scope, DiffInput, Lane, PortableScope, WORKFLOW_YML,
+    check_distribution, check_package_inputs, check_workflow, classify, is_allowlisted_doc,
+    parse_diff_z, portable_scope, scan_public, signature_kind_from_codesign, DiffInput,
+    DistributionEvidence, Lane, PortableScope, WORKFLOW_YML,
 };
 
 const TAURI_CONF: &str = include_str!("../../apps/desktop/src-tauri/tauri.conf.json");
@@ -38,9 +39,103 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Some("scan-public") => scan_public_command(),
+        Some("check-distribution") => check_distribution_command(),
         _ => {
-            eprintln!("usage: voxdraft-ci classify | check-workflow | check-package");
+            eprintln!(
+                "usage: voxdraft-ci classify | check-workflow | check-package | scan-public | check-distribution"
+            );
             ExitCode::from(2)
+        }
+    }
+}
+
+fn check_distribution_command() -> ExitCode {
+    let bundle = env::args().nth(2).unwrap_or_default();
+    if bundle.is_empty() {
+        eprintln!("usage: voxdraft-ci check-distribution path/to/VoxDraft.app");
+        return ExitCode::from(2);
+    }
+    let identity_list = command_stdout("security", &["find-identity", "-v", "-p", "codesigning"])
+        .unwrap_or_default();
+    let codesign_info =
+        command_stderr_or_stdout("codesign", &["-dv", "--verbose=2", &bundle]).unwrap_or_default();
+    let verify_ok = Command::new("codesign")
+        .args(["--verify", "--deep", "--strict", &bundle])
+        .output()
+        .map(|output| output.status.success())
+        .unwrap_or(false);
+    let evidence = DistributionEvidence {
+        developer_id_present: identity_list.contains("Developer ID Application"),
+        signature_kind: signature_kind_from_codesign(&codesign_info).to_string(),
+        verify_ok,
+    };
+    match check_distribution(&evidence) {
+        Ok(()) => {
+            println!("signed distribution artefact verified");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn command_stdout(program: &str, args: &[&str]) -> Option<String> {
+    let output = Command::new(program).args(args).output().ok()?;
+    if output.status.success() {
+        Some(String::from_utf8_lossy(&output.stdout).into_owned())
+    } else {
+        None
+    }
+}
+
+fn command_stderr_or_stdout(program: &str, args: &[&str]) -> Option<String> {
+    let output = Command::new(program).args(args).output().ok()?;
+    let mut text = String::from_utf8_lossy(&output.stderr).into_owned();
+    text.push_str(&String::from_utf8_lossy(&output.stdout));
+    Some(text)
+}
+
+fn scan_public_command() -> ExitCode {
+    let Some(root) = git_stdout(&["rev-parse", "--show-toplevel"]) else {
+        eprintln!("unreadable repository root");
+        return ExitCode::from(1);
+    };
+    let root = String::from_utf8_lossy(&root).trim().to_string();
+    if std::env::set_current_dir(&root).is_err() {
+        eprintln!("unreadable repository root");
+        return ExitCode::from(1);
+    }
+    let Some(listed) = git_stdout(&["ls-files", "-z"]) else {
+        eprintln!("unreadable tracked paths");
+        return ExitCode::from(1);
+    };
+    let paths: Vec<String> = listed
+        .split(|byte| *byte == 0)
+        .filter(|path| !path.is_empty())
+        .map(|path| String::from_utf8_lossy(path).into_owned())
+        .collect();
+    let mut files = Vec::new();
+    for path in &paths {
+        let Ok(bytes) = std::fs::read(path) else {
+            eprintln!("unreadable tracked file");
+            return ExitCode::from(1);
+        };
+        if bytes.contains(&0) {
+            continue;
+        }
+        files.push((path.clone(), String::from_utf8_lossy(&bytes).into_owned()));
+    }
+    match scan_public(&paths, &files) {
+        Ok(()) => {
+            println!("public scan ok");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::from(1)
         }
     }
 }

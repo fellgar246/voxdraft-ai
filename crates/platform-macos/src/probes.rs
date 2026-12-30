@@ -56,10 +56,18 @@ impl FailClosedProbes {
 }
 
 /// Live snapshot used by the production shell. A failed native read stays closed.
-pub fn live_snapshot() -> (Probes, PromptState, PromptState, crate::native::FocusIds) {
+/// The target is the app `pid`, or the app in front when none is given.
+pub fn live_snapshot(
+    pid: Option<i32>,
+) -> (
+    Probes,
+    PromptState,
+    PromptState,
+    crate::native::FocusInspection,
+) {
     let microphone = native::microphone_prompt();
     let accessibility = native::accessibility_prompt();
-    let inspected = native::inspect_focus(accessibility == PromptState::Granted);
+    let inspected = native::inspect_focus(accessibility == PromptState::Granted, pid);
     let facts = FieldFacts {
         accessibility_trusted: accessibility == PromptState::Granted,
         bundle_id: inspected.bundle_id.clone(),
@@ -73,7 +81,7 @@ pub fn live_snapshot() -> (Probes, PromptState, PromptState, crate::native::Focu
         accessibility: accessibility.access(),
         target: classify_target(&facts),
     };
-    (probes, microphone, accessibility, inspected.ids)
+    (probes, microphone, accessibility, inspected)
 }
 
 pub fn prompt_from_access(access: Access) -> PromptState {
@@ -89,11 +97,23 @@ mod tests {
 
     #[test]
     fn live_snapshot_does_not_prompt_or_invent_ready_access() {
-        let (probes, microphone, accessibility, _) = live_snapshot();
+        let (probes, microphone, accessibility, _) = live_snapshot(None);
         assert_eq!(probes.microphone, microphone.access());
         assert_eq!(probes.accessibility, accessibility.access());
         if microphone != PromptState::Granted {
             assert_eq!(probes.microphone, Access::Denied);
+        }
+    }
+    #[test]
+    fn a_missing_or_own_app_gives_no_place_to_write() {
+        for pid in [-1, std::process::id() as i32] {
+            let inspected = native::inspect_focus(true, Some(pid));
+            assert_eq!(inspected.ids, crate::native::FocusIds::default());
+            assert!(!native::is_frontmost(pid));
+            assert_eq!(
+                native::insert_text(pid, inspected.ids, "text"),
+                voice_core::InsertOutcome::Refused
+            );
         }
     }
 }

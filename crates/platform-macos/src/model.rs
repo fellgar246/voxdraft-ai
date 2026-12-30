@@ -55,6 +55,10 @@ impl LocalModel for BoxedModel {
     fn transcribe(&mut self, samples: &[f32], language: Language) -> Option<String> {
         self.0.transcribe(samples, language)
     }
+
+    fn unload(&mut self) {
+        self.0.unload();
+    }
 }
 
 pub struct ModelHost {
@@ -64,27 +68,33 @@ pub struct ModelHost {
 }
 
 impl ModelHost {
-    pub fn open(data_dir: &Path, allow_download: bool) -> Self {
+    pub fn open(data_dir: &Path, preferred: ModelId, allow_download: bool) -> Self {
         Self::open_with(
             data_dir,
             published_pins(),
             Box::new(RuntimeModel::new()),
+            preferred,
             allow_download,
         )
     }
 
+    /// Loads the preferred model, or the other one when that file is missing or invalid.
     pub fn open_with(
         data_dir: &Path,
         pins: BTreeMap<ModelId, Pin>,
         model: Box<dyn LocalModel + Send>,
+        preferred: ModelId,
         allow_download: bool,
     ) -> Self {
         let models_dir = data_dir.join("models");
         let _ = fs::create_dir_all(&models_dir);
         let mut installer = Installer::new(models_dir.clone(), pins, BoxedModel(model));
-        let _ = installer.reopen(ModelId::Base);
-        if installer.active().is_none() {
-            let _ = installer.reopen(ModelId::Small);
+        if installer.reopen(preferred).is_err() {
+            let other = match preferred {
+                ModelId::Base => ModelId::Small,
+                ModelId::Small => ModelId::Base,
+            };
+            let _ = installer.reopen(other);
         }
         Self {
             installer,
@@ -93,8 +103,13 @@ impl ModelHost {
         }
     }
 
-    pub fn ready(&self) -> bool {
-        self.installer.active().is_some()
+    pub fn active(&self) -> Option<ModelId> {
+        self.installer.active()
+    }
+
+    /// The graphics device aborts the process when it is destroyed before the model.
+    pub fn close(&mut self) {
+        self.installer.close();
     }
 
     pub fn install(&mut self, model: ModelId, consent: bool) -> Result<(), HostError> {
@@ -241,6 +256,15 @@ impl LocalModel for RuntimeModel {
             }
         }
     }
+
+    fn unload(&mut self) {
+        match self {
+            #[cfg(feature = "whisper")]
+            Self::Whisper(runtime) => runtime.unload(),
+            #[cfg(not(feature = "whisper"))]
+            Self::Unavailable => {}
+        }
+    }
 }
 
 pub fn host_code(error: HostError) -> &'static str {
@@ -256,7 +280,7 @@ pub fn host_code(error: HostError) -> &'static str {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use speech_engine::sha256;
 
@@ -274,6 +298,8 @@ mod tests {
         fn transcribe(&mut self, _samples: &[f32], language: Language) -> Option<String> {
             Some(language.as_str().to_string())
         }
+
+        fn unload(&mut self) {}
     }
 
     fn pin_of(bytes: &[u8]) -> Pin {
@@ -297,6 +323,37 @@ mod tests {
         path
     }
 
+    /// A host over two small fixture files instead of the published weights.
+    pub(crate) fn fixture_host(data_dir: &Path, preferred: ModelId) -> ModelHost {
+        let models = data_dir.join("models");
+        fs::create_dir_all(&models).unwrap();
+        let mut pins = BTreeMap::new();
+        for (model, bytes) in [
+            (ModelId::Base, b"fixture-base".as_slice()),
+            (ModelId::Small, b"fixture-small".as_slice()),
+        ] {
+            pins.insert(model, pin_of(bytes));
+            fs::write(models.join(source_file(model)), bytes).unwrap();
+        }
+        ModelHost::open_with(data_dir, pins, Box::new(RecordingModel), preferred, false)
+    }
+
+    #[test]
+    fn the_preferred_model_opens_first_and_the_other_one_is_the_fallback() {
+        let directory = root();
+        let mut host = fixture_host(&directory, ModelId::Small);
+        assert_eq!(host.active(), None);
+        host.install(ModelId::Base, true).unwrap();
+        host.install(ModelId::Small, true).unwrap();
+        for preferred in [ModelId::Base, ModelId::Small] {
+            let reopened = fixture_host(&directory, preferred);
+            assert_eq!(reopened.active(), Some(preferred));
+        }
+        fs::write(directory.join("models/active-small.bin"), b"damaged").unwrap();
+        let fallback = fixture_host(&directory, ModelId::Small);
+        assert_eq!(fallback.active(), Some(ModelId::Base));
+    }
+
     #[test]
     fn a_verified_fixture_activates_and_a_tampered_file_does_not() {
         let directory = root();
@@ -306,10 +363,15 @@ mod tests {
         let models = directory.join("models");
         fs::create_dir_all(&models).unwrap();
         fs::write(models.join("ggml-base.bin"), &verified).unwrap();
-        let mut host =
-            ModelHost::open_with(&directory, pins.clone(), Box::new(RecordingModel), false);
+        let mut host = ModelHost::open_with(
+            &directory,
+            pins.clone(),
+            Box::new(RecordingModel),
+            ModelId::Base,
+            false,
+        );
         host.install(ModelId::Base, true).expect("verified file");
-        assert!(host.ready());
+        assert_eq!(host.active(), Some(ModelId::Base));
 
         let mut tampered = verified.clone();
         tampered[0] ^= 0xff;
@@ -318,7 +380,7 @@ mod tests {
             host.install(ModelId::Base, true),
             Err(HostError::DigestMismatch)
         );
-        assert!(host.ready());
+        assert_eq!(host.active(), Some(ModelId::Base));
         assert_eq!(
             host.transcribe(&[0.2, 0.2], Language::Es).as_deref(),
             Some("es")
@@ -329,12 +391,12 @@ mod tests {
     #[test]
     fn a_missing_file_is_not_downloaded_when_download_is_off() {
         let directory = root();
-        let mut host = ModelHost::open(&directory, false);
+        let mut host = ModelHost::open(&directory, ModelId::Base, false);
         assert_eq!(
             host.install(ModelId::Base, false),
             Err(HostError::ConsentRequired)
         );
         assert_eq!(host.install(ModelId::Small, true), Err(HostError::Missing));
-        assert!(!host.ready());
+        assert_eq!(host.active(), None);
     }
 }

@@ -161,6 +161,36 @@ pub fn run_rewrite_eval() -> EvalReport {
     report
 }
 
+/// Meaning uses attempted rewrites. A missing candidate is already unfaithful.
+pub fn meaning_rate_percent(report: &EvalReport) -> Option<u32> {
+    report
+        .faithful
+        .saturating_mul(100)
+        .checked_div(report.attempted)
+}
+
+/// A meaning pass needs 100 distinct human-reviewed attempts, no critical reversal,
+/// and at least 98% faithful. Synthetic fixtures never qualify.
+pub fn meaning_pass(report: &EvalReport, distinct_recorded: u32, human_reviewed: bool) -> bool {
+    human_reviewed
+        && distinct_recorded >= 100
+        && report.attempted >= 100
+        && report.critical == 0
+        && !report.paused
+        && report.faithful.saturating_mul(100) >= report.attempted.saturating_mul(98)
+}
+
+/// A speech WER figure cannot mark rewrite meaning.
+pub fn meaning_from_speech_wer(_wer_percent: u32) -> bool {
+    false
+}
+
+/// Rewrite quality stays pending while the held-out plan is empty.
+pub fn rewrite_quality_pending() -> bool {
+    let plan = held_out_plan(Mode::Clean);
+    !meaning_pass(&run_rewrite_eval(), plan.acceptance_clips_recorded, false)
+}
+
 /// Evidence for one rewrite. Counts only. No original or candidate text.
 pub fn rewrite_evidence(score: &RewriteScore) -> String {
     format!(

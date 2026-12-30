@@ -2,7 +2,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use cloud_policy::{Ledger, Reservation};
 use writing_engine::{
-    bedrock_ready, clean_locally, CleanSession, Flag, ProviderReply, Rewriter, MODE_INSTRUCTIONS,
+    bedrock_ready, clean_locally, review_candidate, CleanSession, Flag, ProviderReply, Rewriter,
+    MODE_INSTRUCTIONS,
 };
 
 struct Recording<'a> {
@@ -122,4 +123,62 @@ fn an_uncertain_charge_survives_reopen() {
     let reopened = Ledger::open(&path).unwrap();
     assert_eq!(reopened.committed_micro("2026-12").unwrap(), 10_000);
     assert!(bedrock_ready().is_err());
+}
+
+#[test]
+fn local_cleanup_keeps_este_when_it_is_a_real_word() {
+    for kept in [
+        "Revisa este archivo.",
+        "Quiero este, no el otro.",
+        "No es este.",
+        "No, este.",
+        "Este cambio va hoy.",
+    ] {
+        assert_eq!(clean_locally(kept), kept);
+    }
+    assert_eq!(
+        clean_locally("Bueno, este, eh, revisa este archivo."),
+        "Bueno, revisa este archivo."
+    );
+    assert_eq!(clean_locally("Este... no borres nada."), "No borres nada.");
+}
+
+#[test]
+fn a_removed_first_word_passes_its_capital_on() {
+    for (original, cleaned) in [
+        ("Eh, revisa este archivo.", "Revisa este archivo."),
+        ("Eh, um, vamos.", "Vamos."),
+        ("Listo. Eh, ¿vamos ya?", "Listo. ¿Vamos ya?"),
+        ("Um, última prueba.", "Última prueba."),
+        ("Um, it's ready.", "It's ready."),
+        // Nothing to pass on: no capital, not the first word, or already a capital.
+        ("eh, revisa este archivo.", "revisa este archivo."),
+        (
+            "Bueno, Eh, revisa este archivo.",
+            "Bueno, revisa este archivo.",
+        ),
+        ("Eh, Ana viene.", "Ana viene."),
+        ("Vamos. Eh.", "Vamos."),
+        ("Eh.", ""),
+    ] {
+        assert_eq!(clean_locally(original), cleaned);
+    }
+}
+
+#[test]
+fn a_passed_capital_never_changes_an_identifier() {
+    for name in ["user_id", "_private", "main.rs", "iPhone", "v2", "404"] {
+        assert_eq!(
+            clean_locally(&format!("Eh, {name} cambia.")),
+            format!("{name} cambia.")
+        );
+    }
+}
+
+#[test]
+fn a_passed_capital_raises_no_flag() {
+    let original = "Eh, no borres user_id 404.";
+    let cleaned = clean_locally(original);
+    assert_eq!(cleaned, "No borres user_id 404.");
+    assert!(review_candidate(original, &cleaned).is_empty());
 }

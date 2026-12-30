@@ -1,13 +1,16 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, TryLockError};
+use std::time::{Duration, Instant};
 
 use cloud_policy::{
-    billing_month, load_foundation, FoundationStatus, Ledger, BUDGET_MICRO_USD, PAUSE_MICRO_USD,
+    billing_month, discover_profile_name, load_foundation, FoundationStatus, Ledger,
+    BUDGET_MICRO_USD, PAUSE_MICRO_USD,
 };
+use speech_engine::ModelId;
 use writing_engine::{
-    apply_dictionary, held_out_plan, preview_mode, review_candidate, Dictionary, DictionaryError,
-    Flag, Mode, ModeSwitches,
+    apply_dictionary, clean_locally, held_out_plan, preview_mode, review_candidate, Dictionary,
+    DictionaryError, Flag, Mode, ModeSwitches,
 };
 
 #[cfg(test)]
@@ -20,9 +23,10 @@ use voice_core::{
 
 use crate::device::{DeviceCapture, InsertJob, NativeInserter};
 use crate::model::{host_code, ModelHost, SampleSlot, SpeechRecogniser};
-use crate::native::{self, FocusIds};
+use crate::native::{self, FocusIds, PrivacyPage};
 use crate::probes::{live_snapshot, prompt_from_access, Probes, PromptState};
-use crate::shortcut::{configure_shortcut, ShortcutBook, ShortcutError};
+use crate::settings::{is_language, Settings};
+use crate::shortcut::{configure_shortcut, ShortcutError};
 
 pub struct LocalPreview {
     pub mode: Mode,
@@ -32,6 +36,22 @@ pub struct LocalPreview {
     pub enabled: bool,
     pub wider_use: bool,
     pub writes: u32,
+}
+
+/// Local cleanup of the reviewed text. It is derived on request and never stored.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Candidate {
+    pub text: String,
+    pub flags: Vec<Flag>,
+}
+
+/// Which reviewed text an action uses.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Variant {
+    Original,
+    Candidate,
+    /// Text the person changed in Review. It is used once and not kept with the session.
+    Edited(String),
 }
 
 pub struct BudgetSnapshot {
@@ -50,6 +70,7 @@ struct LocalStore {
     dictionary: Result<Dictionary, DictionaryError>,
     ledger: Option<Ledger>,
     foundation_path: Option<PathBuf>,
+    settings_path: Option<PathBuf>,
 }
 
 enum CapturePort {
@@ -64,15 +85,23 @@ pub struct DesktopShell<C: Clock> {
     probes: Probes,
     microphone_prompt: PromptState,
     accessibility_prompt: PromptState,
+    /// Whether the shortcut listener was last started with Accessibility granted.
+    shortcut_trusted: bool,
+    shortcut_active: bool,
+    /// Why the last press of the shortcut did not start a dictation.
+    shortcut_refusal: Option<&'static str>,
+    opened_page: Option<PrivacyPage>,
     live: bool,
-    shortcuts: ShortcutBook,
-    language: String,
+    settings: Settings,
+    /// Mode when the current dictation started. A later change waits for the next one.
+    session_mode: Mode,
     focus_window: u64,
     focus_field: u64,
+    focus_pid: i32,
+    origin_pid: i32,
     clipboard: String,
     responses: BTreeMap<String, String>,
     store: LocalStore,
-    writing_mode: Mode,
     switches: ModeSwitches,
     models: Option<Arc<Mutex<ModelHost>>>,
     insert_job: InsertJob,
@@ -91,9 +120,9 @@ impl Recogniser for IdleRecogniser {
 impl DesktopShell<SystemClock> {
     /// `data_dir` is chosen by the host. A missing directory leaves stores closed.
     pub fn production(data_dir: Option<&Path>) -> Self {
-        let (probes, microphone_prompt, accessibility_prompt, ids) = live_snapshot();
+        let (probes, microphone_prompt, accessibility_prompt, inspected) = live_snapshot(None);
         let samples = SampleSlot::default();
-        let models = data_dir.map(|dir| Arc::new(Mutex::new(ModelHost::open(dir, true))));
+        let models = data_dir.map(|dir| open_models(dir, true));
         let recogniser: Box<dyn Recogniser> = match &models {
             Some(host) => Box::new(SpeechRecogniser::new(Arc::clone(host), samples.clone())),
             None => Box::new(IdleRecogniser),
@@ -115,8 +144,9 @@ impl DesktopShell<SystemClock> {
         shell.models = models;
         shell.microphone_prompt = microphone_prompt;
         shell.accessibility_prompt = accessibility_prompt;
-        shell.focus_window = ids.window;
-        shell.focus_field = ids.field;
+        shell.focus_window = inspected.ids.window;
+        shell.focus_field = inspected.ids.field;
+        shell.focus_pid = inspected.pid;
         shell
     }
 }
@@ -141,7 +171,7 @@ impl DesktopShell<FakeClock> {
             false,
             InsertJob::default(),
         );
-        shell.models = Some(Arc::new(Mutex::new(ModelHost::open(data_dir, false))));
+        shell.models = Some(open_models(data_dir, false));
         (shell, recogniser)
     }
 }
@@ -159,22 +189,34 @@ impl<C: Clock> DesktopShell<C> {
         live: bool,
         insert_job: InsertJob,
     ) -> Self {
-        let coordinator = Coordinator::start(clock, capture, inserter, recogniser);
+        let mut coordinator = Coordinator::start(clock, capture, inserter, recogniser);
+        let store = open_store(data_dir);
+        let settings = store
+            .settings_path
+            .as_deref()
+            .map(Settings::open)
+            .unwrap_or_default();
+        coordinator.set_language(&settings.language);
         Self {
             coordinator,
             capture: capture_port,
             probes,
             microphone_prompt: prompt_from_access(probes.microphone),
             accessibility_prompt: prompt_from_access(probes.accessibility),
+            shortcut_trusted: false,
+            shortcut_active: true,
+            shortcut_refusal: None,
+            opened_page: None,
             live,
-            shortcuts: ShortcutBook::default(),
-            language: "es".to_string(),
+            session_mode: settings.writing_mode,
+            settings,
             focus_window: 1,
             focus_field: 1,
+            focus_pid: 0,
+            origin_pid: 0,
             clipboard: "CLIPBOARD_KEEP".to_string(),
             responses: BTreeMap::new(),
-            store: open_store(data_dir),
-            writing_mode: Mode::Raw,
+            store,
             switches: ModeSwitches::default(),
             models: None,
             insert_job,
@@ -192,15 +234,20 @@ impl<C: Clock> DesktopShell<C> {
     }
 
     pub fn refresh(&mut self) {
+        self.refresh_app(None);
+    }
+
+    fn refresh_app(&mut self, pid: Option<i32>) {
         if !self.live {
             return;
         }
-        let (probes, microphone_prompt, accessibility_prompt, ids) = live_snapshot();
+        let (probes, microphone_prompt, accessibility_prompt, inspected) = live_snapshot(pid);
         self.probes = probes;
         self.microphone_prompt = microphone_prompt;
         self.accessibility_prompt = accessibility_prompt;
-        self.focus_window = ids.window;
-        self.focus_field = ids.field;
+        self.focus_window = inspected.ids.window;
+        self.focus_field = inspected.ids.field;
+        self.focus_pid = inspected.pid;
         if let CapturePort::Device(capture) = &self.capture {
             capture.set_granted(probes.microphone == voice_core::Access::Granted);
         }
@@ -214,6 +261,13 @@ impl<C: Clock> DesktopShell<C> {
                 .filter(|event| matches!(event, CaptureEvent::Open { .. }))
                 .count(),
             CapturePort::Device(capture) => capture.opens(),
+        }
+    }
+
+    pub fn capture_discarded(&self) -> bool {
+        match &self.capture {
+            CapturePort::Memory(_) => false,
+            CapturePort::Device(capture) => capture.discarded(),
         }
     }
 
@@ -247,12 +301,43 @@ impl<C: Clock> DesktopShell<C> {
         self.accessibility_prompt
     }
 
+    /// The name of the page that holds the grant on this version of macOS.
+    pub fn accessibility_page(&self) -> &'static str {
+        if native::per_app_accessibility() {
+            "System & App Protection Override"
+        } else {
+            "Accessibility"
+        }
+    }
+
+    pub fn accessibility_scope(&self) -> &'static str {
+        if self.accessibility_prompt != PromptState::Granted {
+            "none"
+        } else if !self.live || native::controls_every_app() {
+            "all"
+        } else {
+            "selected"
+        }
+    }
+
+    /// macOS asks once. After a refusal, or a grant left by another build, only System
+    /// Settings can change the answer.
+    pub fn open_privacy_settings(&mut self, page: PrivacyPage) -> bool {
+        self.opened_page = Some(page);
+        !self.live || native::open_privacy_settings(page)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn opened_page(&self) -> Option<PrivacyPage> {
+        self.opened_page
+    }
+
     pub fn shortcut(&self) -> &str {
-        self.shortcuts.binding()
+        self.settings.shortcuts.binding()
     }
 
     pub fn language(&self) -> &str {
-        &self.language
+        &self.settings.language
     }
 
     pub fn coordinator_session(&self) -> Option<&voice_core::Session> {
@@ -262,11 +347,17 @@ impl<C: Clock> DesktopShell<C> {
     pub fn hold_shortcut(&mut self) -> CommandOutput {
         self.refresh();
         if self.live && !self.model_ready() {
+            self.shortcut_refusal = Some("Install a local model first.");
             return CommandOutput::Empty;
         }
+        self.note_mode();
         let output = self
             .coordinator
             .request_start(StartIntent::Shortcut, self.gate());
+        self.shortcut_refusal = match &output {
+            CommandOutput::StartBlocked { reason } => Some(refusal(*reason)),
+            _ => None,
+        };
         self.note_start(output)
     }
 
@@ -275,6 +366,7 @@ impl<C: Clock> DesktopShell<C> {
         if self.live && !self.model_ready() {
             return CommandOutput::Empty;
         }
+        self.note_mode();
         let output = self
             .coordinator
             .request_start(StartIntent::DeliberatePreview, self.gate());
@@ -283,6 +375,10 @@ impl<C: Clock> DesktopShell<C> {
 
     pub fn release_shortcut(&mut self) -> CommandOutput {
         self.coordinator.release()
+    }
+
+    pub fn cancel(&mut self) -> CommandOutput {
+        self.coordinator.cancel()
     }
 
     pub fn drain_decode(&mut self) {
@@ -305,8 +401,54 @@ impl<C: Clock> DesktopShell<C> {
         self.focus_field = field;
     }
 
-    pub fn accept_insertion(&mut self) -> &'static str {
-        self.refresh();
+    /// A repeated key press must not change the mode of the dictation in progress.
+    fn note_mode(&mut self) {
+        if self.coordinator.session().is_none() {
+            self.session_mode = self.settings.writing_mode;
+        }
+    }
+
+    pub fn session_mode(&self) -> Mode {
+        self.session_mode
+    }
+
+    /// The cleaned text, or nothing when cleanup is off or changes no word.
+    pub fn candidate_for(&self, original: &str) -> Option<Candidate> {
+        if self.session_mode != Mode::Clean {
+            return None;
+        }
+        let text = clean_locally(original);
+        if text.is_empty() || original.split_whitespace().eq(text.split_whitespace()) {
+            return None;
+        }
+        let flags = review_candidate(original, &text);
+        Some(Candidate { text, flags })
+    }
+
+    pub fn review_candidate(&self) -> Option<Candidate> {
+        self.coordinator
+            .session()
+            .and_then(|session| session.accepted_final())
+            .and_then(|original| self.candidate_for(original))
+    }
+
+    fn variant_text(&self, original: String, variant: Variant) -> Option<String> {
+        match variant {
+            Variant::Original => Some(original),
+            Variant::Candidate => self.candidate_for(&original).map(|found| found.text),
+            Variant::Edited(text) => Some(text),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn prepared_insert(&self) -> Option<String> {
+        self.insert_job.prepared()
+    }
+
+    pub fn accept_insertion(&mut self, variant: Variant) -> &'static str {
+        self.restore_origin();
+        // The app where the dictation started, even if macOS is slow to bring it to the front.
+        self.refresh_app((self.origin_pid > 0).then_some(self.origin_pid));
         match self.coordinator.recheck_focus(self.snapshot()) {
             CommandOutput::Discarded => "discarded",
             CommandOutput::CopyOnly => "TARGET_CHANGED",
@@ -316,10 +458,13 @@ impl<C: Clock> DesktopShell<C> {
                     .session()
                     .and_then(|session| session.accepted_final())
                     .map(str::to_string)
+                    .and_then(|original| self.variant_text(original, variant))
                 {
-                    self.insert_job.prepare(text, self.focus_ids());
+                    self.insert_job
+                        .prepare(text, self.origin_pid, self.focus_ids());
                 }
                 self.coordinator.confirm_write();
+                self.insert_job.clear();
                 match self.coordinator.session() {
                     None => "written",
                     Some(session) if session.write_blocked() => "WRITE_UNKNOWN",
@@ -329,11 +474,12 @@ impl<C: Clock> DesktopShell<C> {
         }
     }
 
-    pub fn copy_explicit(&mut self) -> bool {
-        match self.coordinator.copy_text() {
+    pub fn copy_explicit(&mut self, variant: Variant) -> bool {
+        let original = self.coordinator.copy_text();
+        match original.and_then(|text| self.variant_text(text, variant)) {
             Some(text) => {
-                if self.live && !native::write_pasteboard(&text) {
-                    return false;
+                if self.live {
+                    return native::write_pasteboard(&text);
                 }
                 self.clipboard = text;
                 true
@@ -342,29 +488,91 @@ impl<C: Clock> DesktopShell<C> {
         }
     }
 
+    /// Stands in for the pasteboard in tests. A live shell keeps no copy of the text.
     pub fn clipboard(&self) -> &str {
         &self.clipboard
     }
 
     pub fn persisted(&self) -> String {
-        format!(
-            "language={} shortcut={}",
-            self.language,
-            self.shortcuts.binding()
-        )
+        self.settings.body()
     }
 
     pub fn lock_session(&mut self) {
         self.coordinator.lock();
     }
 
-    pub fn expire_review(&mut self) {
+    pub fn observe_lock(&mut self) {
+        if self.live && native::session_locked() {
+            self.lock_session();
+        }
+    }
+
+    pub fn observe_capture_access(&mut self) {
+        if !self.live {
+            return;
+        }
+        self.refresh();
+        if self.probes.microphone != voice_core::Access::Granted && self.phase_name() == "recording"
+        {
+            self.coordinator.cancel();
+        }
+    }
+
+    /// The regular pass of the running app: lock, microphone access, decode, and idle review.
+    pub fn tick(&mut self) {
+        self.observe_lock();
+        self.observe_capture_access();
+        self.drain_decode();
         self.coordinator.expire_review();
+    }
+
+    /// Whether macOS accepted the shortcut the host tried to listen for.
+    pub fn set_shortcut_active(&mut self, active: bool) {
+        self.shortcut_active = active;
+    }
+
+    pub fn shortcut_notice(&self) -> Option<&'static str> {
+        if self.shortcut_active {
+            self.shortcut_refusal
+        } else {
+            Some("macOS did not accept this shortcut. Another app may use it. Choose another one in Settings.")
+        }
+    }
+
+    /// True once each time Accessibility becomes granted. macOS refuses the shortcut listener
+    /// before that, so the host has to start it again. A dictation in progress is not disturbed.
+    pub fn take_shortcut_restart(&mut self) -> bool {
+        if self.accessibility_prompt != PromptState::Granted {
+            self.shortcut_trusted = false;
+            return false;
+        }
+        if self.shortcut_trusted || self.phase_name() != "idle" {
+            return false;
+        }
+        self.shortcut_trusted = true;
+        true
+    }
+
+    pub fn keep_review(&mut self) {
+        self.coordinator.keep_review();
+    }
+
+    /// Everything the host still holds, for checks that dictated text is gone.
+    #[cfg(test)]
+    pub(crate) fn held_text(&self) -> String {
+        format!(
+            "{:?} {:?} {:?} {}",
+            self.responses,
+            self.coordinator.state(),
+            self.coordinator.audit(),
+            self.insert_job.holds_text()
+        )
     }
 
     fn note_start(&mut self, output: CommandOutput) -> CommandOutput {
         if matches!(output, CommandOutput::Empty) {
             let snapshot = self.snapshot();
+            self.origin_pid = self.focus_pid;
             self.coordinator.bind_focus(snapshot);
             if let CapturePort::Device(capture) = &self.capture {
                 if capture.failed() {
@@ -390,14 +598,42 @@ impl<C: Clock> DesktopShell<C> {
         }
     }
 
+    fn restore_origin(&mut self) {
+        if !self.live || self.origin_pid <= 0 {
+            return;
+        }
+        if native::is_frontmost(self.origin_pid) {
+            return;
+        }
+        if !native::restore_frontmost(self.origin_pid) {
+            return;
+        }
+        for _ in 0..20 {
+            if native::is_frontmost(self.origin_pid) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+    }
+
     pub fn configure(&mut self, language: &str, shortcut: &str) -> Result<(), ShellConfigError> {
-        if language != "en" && language != "es" {
+        if !is_language(language) {
             return Err(ShellConfigError::Language);
         }
-        configure_shortcut(&mut self.shortcuts, shortcut).map_err(ShellConfigError::Shortcut)?;
-        self.language = language.to_string();
+        configure_shortcut(&mut self.settings.shortcuts, shortcut)
+            .map_err(ShellConfigError::Shortcut)?;
+        self.settings.language = language.to_string();
         self.coordinator.set_language(language);
-        Ok(())
+        self.save_settings()
+    }
+
+    /// The change already applies to this session when the write fails.
+    fn save_settings(&self) -> Result<(), ShellConfigError> {
+        self.store
+            .settings_path
+            .as_deref()
+            .and_then(|path| self.settings.save(path).ok())
+            .ok_or(ShellConfigError::NotSaved)
     }
 
     pub fn read_review(
@@ -453,11 +689,11 @@ impl<C: Clock> DesktopShell<C> {
     }
 
     pub fn writing_mode(&self) -> Mode {
-        self.writing_mode
+        self.settings.writing_mode
     }
 
     pub fn wider_use(&self) -> bool {
-        held_out_plan(self.writing_mode).wider_use_enabled
+        held_out_plan(self.settings.writing_mode).wider_use_enabled
     }
 
     pub fn professional_switch(&self) -> bool {
@@ -477,10 +713,40 @@ impl<C: Clock> DesktopShell<C> {
     }
 
     pub fn model_ready(&self) -> bool {
+        self.active_model().is_some()
+    }
+
+    pub fn active_model(&self) -> Option<ModelId> {
         self.models
             .as_ref()
             .and_then(|host| host.lock().ok())
-            .is_some_and(|host| host.ready())
+            .and_then(|host| host.active())
+    }
+
+    /// Ends the session and frees the speech model before the process exits. Returns false when a
+    /// decode still holds the model after `wait`.
+    pub fn close_models(&mut self, wait: Duration) -> bool {
+        self.coordinator.cancel();
+        let Some(models) = &self.models else {
+            return true;
+        };
+        let started = Instant::now();
+        loop {
+            match models.try_lock() {
+                Ok(mut host) => {
+                    host.close();
+                    return true;
+                }
+                Err(TryLockError::Poisoned(_)) => return false,
+                Err(TryLockError::WouldBlock) if started.elapsed() >= wait => return false,
+                Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(20)),
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn use_models(&mut self, host: ModelHost) -> Arc<Mutex<ModelHost>> {
+        Arc::clone(self.models.insert(Arc::new(Mutex::new(host))))
     }
 
     pub fn install_model(&mut self, model: &str, consent: bool) -> Result<(), &'static str> {
@@ -493,14 +759,18 @@ impl<C: Clock> DesktopShell<C> {
         let Ok(mut host) = host.lock() else {
             return Err("MODEL_LOAD");
         };
-        let Some(model) = speech_engine::ModelId::parse(model) else {
+        let Some(model) = ModelId::parse(model) else {
             return Err("INVALID_PAYLOAD");
         };
-        host.install(model, true).map_err(host_code)
+        host.install(model, true).map_err(host_code)?;
+        drop(host);
+        self.settings.model = model;
+        self.save_settings().map_err(|_| "SETTINGS_NOT_SAVED")
     }
 
-    pub fn set_writing_mode(&mut self, mode: Mode) {
-        self.writing_mode = mode;
+    pub fn set_writing_mode(&mut self, mode: Mode) -> Result<(), ShellConfigError> {
+        self.settings.writing_mode = mode;
+        self.save_settings()
     }
 
     /// Extended modes only. Raw and Clean are selected, not switched.
@@ -603,12 +873,14 @@ impl<C: Clock> DesktopShell<C> {
         } else {
             None
         };
+        let config_text = if self.live { host_aws_config() } else { None };
+        let discovered = discover_profile_name(env_profile.as_deref(), config_text.as_deref());
         let path = self
             .store
             .foundation_path
             .clone()
             .unwrap_or_else(|| PathBuf::from("cloud-foundation.txt"));
-        load_foundation(&path, env_profile.as_deref(), now_ms).status()
+        load_foundation(&path, discovered.as_deref(), now_ms).status()
     }
 
     fn mutate_dictionary(
@@ -629,6 +901,15 @@ impl<C: Clock> DesktopShell<C> {
     }
 }
 
+fn open_models(data_dir: &Path, allow_download: bool) -> Arc<Mutex<ModelHost>> {
+    let preferred = Settings::open(&Settings::path(data_dir)).model;
+    Arc::new(Mutex::new(ModelHost::open(
+        data_dir,
+        preferred,
+        allow_download,
+    )))
+}
+
 fn open_store(data_dir: Option<&Path>) -> LocalStore {
     let Some(dir) = data_dir else {
         return LocalStore::closed();
@@ -644,6 +925,7 @@ fn open_store(data_dir: Option<&Path>) -> LocalStore {
         dictionary,
         ledger,
         foundation_path: Some(dir.join("cloud-foundation.txt")),
+        settings_path: Some(Settings::path(dir)),
     }
 }
 
@@ -661,6 +943,7 @@ impl LocalStore {
             dictionary: Err(DictionaryError::Unavailable),
             ledger: None,
             foundation_path: None,
+            settings_path: None,
         }
     }
 }
@@ -669,6 +952,29 @@ impl LocalStore {
 pub enum ShellConfigError {
     Language,
     Shortcut(ShortcutError),
+    NotSaved,
+}
+
+fn host_aws_config() -> Option<String> {
+    let home = std::env::var_os("HOME")?;
+    let path = PathBuf::from(home).join(".aws/config");
+    let meta = std::fs::metadata(&path).ok()?;
+    if !meta.is_file() || meta.len() > 16_384 {
+        return None;
+    }
+    std::fs::read_to_string(path).ok()
+}
+
+fn refusal(reason: StartBlock) -> &'static str {
+    match reason {
+        StartBlock::MicrophoneDenied => "Microphone access is off.",
+        StartBlock::SecureField => "Password fields are blocked.",
+        StartBlock::ExcludedApp => "That app is excluded.",
+        StartBlock::AccessibilityDenied => "Accessibility access is off.",
+        StartBlock::NeedsDeliberatePreview => {
+            "VoxDraft could not find an empty cursor in a text field it may read. Allow that app, click inside its text, and select nothing."
+        }
+    }
 }
 
 pub fn block_code(reason: StartBlock) -> &'static str {

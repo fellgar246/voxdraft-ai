@@ -18,6 +18,10 @@ pub fn check_package_inputs(
         "the bundle must name the entitlements file",
     )?;
     require(
+        tauri_conf.contains("\"signingIdentity\": \"-\""),
+        "the local bundle must carry a complete ad-hoc signature",
+    )?;
+    require(
         info_plist.contains("NSMicrophoneUsageDescription"),
         "the bundle must keep the microphone usage description",
     )?;
@@ -69,6 +73,14 @@ mod tests {
     const ENTITLEMENTS: &str = include_str!("../../apps/desktop/src-tauri/Entitlements.plist");
     const CAPABILITIES: &str =
         include_str!("../../apps/desktop/src-tauri/capabilities/default.json");
+
+    #[test]
+    fn a_bundle_without_a_complete_signature_is_refused() {
+        let unsigned = TAURI_CONF.replace("signingIdentity", "other");
+        let error =
+            check_package_inputs(&unsigned, INFO_PLIST, ENTITLEMENTS, CAPABILITIES).unwrap_err();
+        assert!(error.contains("ad-hoc signature"));
+    }
 
     #[test]
     fn repository_packaging_inputs_meet_b17() {

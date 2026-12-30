@@ -124,6 +124,43 @@ pub fn inspect(foundation: &Foundation) -> Result<(), FoundationDeny> {
     Ok(())
 }
 
+/// Read profile section names from an AWS config file. Credential keys are ignored.
+pub fn discover_profile_name(
+    env_profile: Option<&str>,
+    config_text: Option<&str>,
+) -> Option<String> {
+    if let Some(name) = env_profile.filter(|name| valid_profile_name(name)) {
+        return Some(name.to_string());
+    }
+    let text = config_text?;
+    let mut saw_default = false;
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        if let Some((key, _)) = line.split_once('=') {
+            if credential_key(key.trim()) {
+                continue;
+            }
+        }
+        if line == "[default]" {
+            saw_default = true;
+            continue;
+        }
+        if let Some(name) = line
+            .strip_prefix("[profile ")
+            .and_then(|rest| rest.strip_suffix(']'))
+        {
+            let name = name.trim();
+            if valid_profile_name(name) {
+                return Some(name.to_string());
+            }
+        }
+    }
+    saw_default.then(|| "default".to_string())
+}
+
 /// Load a host-side snapshot. A missing file is an incomplete foundation.
 /// Credential keys are rejected and never returned.
 pub fn load_foundation(path: &Path, env_profile: Option<&str>, now_ms: u64) -> Foundation {

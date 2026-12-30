@@ -7,7 +7,7 @@ pub struct ShortcutBook {
 impl Default for ShortcutBook {
     fn default() -> Self {
         Self {
-            binding: Some("alt+space".to_string()),
+            binding: Some(DEFAULT_SHORTCUT.to_string()),
         }
     }
 }
@@ -21,7 +21,11 @@ impl ShortcutBook {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ShortcutError {
     Empty,
-    Conflict { with: String },
+    Conflict {
+        with: String,
+    },
+    /// The key cannot be registered, or it would swallow ordinary typing.
+    Unsupported,
 }
 
 pub fn configure_shortcut(book: &mut ShortcutBook, raw: &str) -> Result<(), ShortcutError> {
@@ -31,6 +35,10 @@ pub fn configure_shortcut(book: &mut ShortcutBook, raw: &str) -> Result<(), Shor
     }
     if let Some(owner) = conflict_owner(&normalised) {
         return Err(ShortcutError::Conflict { with: owner });
+    }
+    let (_, modifiers) = key_code(&normalised).ok_or(ShortcutError::Unsupported)?;
+    if modifiers & !SHIFT == 0 {
+        return Err(ShortcutError::Unsupported);
     }
     book.binding = Some(normalised);
     Ok(())
@@ -85,6 +93,50 @@ fn conflict_owner(binding: &str) -> Option<String> {
     }
 }
 
+/// Default hold-to-talk binding. The Mac Option key is stored as `alt`.
+pub const DEFAULT_SHORTCUT: &str = "alt+space";
+
+const SHIFT: u32 = 0x0200;
+
+pub fn key_code(binding: &str) -> Option<(u32, u32)> {
+    let mut modifiers = 0;
+    let mut key = "";
+    for part in binding.split('+') {
+        match part {
+            "alt" => modifiers |= 0x0800,
+            "meta" => modifiers |= 0x0100,
+            "shift" => modifiers |= SHIFT,
+            "ctrl" => modifiers |= 0x1000,
+            other => key = other,
+        }
+    }
+    let code = match key {
+        "space" => 49,
+        "a" => 0,
+        "d" => 2,
+        "s" => 1,
+        _ => return None,
+    };
+    Some((code, modifiers))
+}
+
+pub fn event_matches(binding: &str, keycode: u32, flags: u64) -> bool {
+    let Some((code, modifiers)) = key_code(binding) else {
+        return false;
+    };
+    if keycode != code {
+        return false;
+    }
+    let alt = flags & 0x0008_0000 != 0;
+    let meta = flags & 0x0010_0000 != 0;
+    let shift = flags & 0x0002_0000 != 0;
+    let ctrl = flags & 0x0004_0000 != 0;
+    alt == (modifiers & 0x0800 != 0)
+        && meta == (modifiers & 0x0100 != 0)
+        && shift == (modifiers & SHIFT != 0)
+        && ctrl == (modifiers & 0x1000 != 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,5 +165,30 @@ mod tests {
         assert!(configure_shortcut(&mut book, "  ").is_err());
         assert!(configure_shortcut(&mut book, "ctrl+shift+d").is_ok());
         assert_eq!(book.binding(), "ctrl+shift+d");
+    }
+
+    #[test]
+    fn a_key_that_cannot_register_or_blocks_typing_is_refused() {
+        let mut book = ShortcutBook::default();
+        for binding in ["ctrl+shift+f", "s", "space", "shift+a"] {
+            assert_eq!(
+                configure_shortcut(&mut book, binding),
+                Err(ShortcutError::Unsupported),
+                "{binding}"
+            );
+        }
+        assert_eq!(book.binding(), DEFAULT_SHORTCUT);
+    }
+
+    #[test]
+    fn option_space_matches_only_that_chord() {
+        assert!(event_matches("alt+space", 49, 0x0008_0000));
+        assert!(!event_matches("alt+space", 49, 0));
+        assert!(!event_matches("ctrl+shift+space", 49, 0x0008_0000));
+        assert!(event_matches(
+            "ctrl+shift+space",
+            49,
+            0x0004_0000 | 0x0002_0000
+        ));
     }
 }

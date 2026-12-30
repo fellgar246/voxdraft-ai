@@ -32,7 +32,7 @@ pub struct Coordinator<C: Clock> {
     completions: Receiver<FinalTranscript>,
     worker: Option<JoinHandle<()>>,
     cancel: CancelToken,
-    copies: Vec<String>,
+    copied: Option<String>,
     audit: Vec<String>,
 }
 
@@ -62,13 +62,17 @@ impl<C: Clock> Coordinator<C> {
             completions: done_rx,
             worker: Some(worker),
             cancel,
-            copies: Vec::new(),
+            copied: None,
             audit: Vec::new(),
         }
     }
 
     pub fn clock_mut(&mut self) -> &mut C {
         &mut self.clock
+    }
+
+    pub fn state(&self) -> &CoreState {
+        &self.state
     }
 
     pub fn session(&self) -> Option<&Session> {
@@ -90,6 +94,10 @@ impl<C: Clock> Coordinator<C> {
             intent,
             gate,
         })
+    }
+
+    pub fn language(&self) -> &str {
+        &self.language
     }
 
     pub fn set_language(&mut self, language: &str) {
@@ -125,9 +133,8 @@ impl<C: Clock> Coordinator<C> {
     }
 
     pub fn copy_text(&mut self) -> Option<String> {
-        let before = self.copies.len();
         self.dispatch(DomainEvent::ExplicitCopy);
-        self.copies.get(before).cloned()
+        self.copied.take()
     }
 
     pub fn lock(&mut self) -> CommandOutput {
@@ -136,23 +143,26 @@ impl<C: Clock> Coordinator<C> {
         output
     }
 
+    pub fn keep_review(&mut self) -> CommandOutput {
+        self.dispatch(DomainEvent::KeepReview)
+    }
+
     pub fn expire_review(&mut self) -> CommandOutput {
         let had_session = self.state.session().is_some();
+        let warned = self.review_warning();
         let output = self.dispatch(DomainEvent::ExpireReview);
         if had_session && self.state.session().is_none() {
             self.audit.push("expired".to_string());
-        } else if self
-            .state
-            .session()
-            .is_some_and(|session| session.review_warning())
-        {
+        } else if !warned && self.review_warning() {
             self.audit.push("review_warning".to_string());
         }
         output
     }
 
-    pub fn copies(&self) -> &[String] {
-        &self.copies
+    fn review_warning(&self) -> bool {
+        self.state
+            .session()
+            .is_some_and(|session| session.review_warning())
     }
 
     pub fn audit(&self) -> &[String] {
@@ -220,7 +230,7 @@ impl<C: Clock> Coordinator<C> {
                 Effect::Dispose { session_id } => self.capture.dispose(session_id, now_ms),
                 Effect::CopyText { text } => {
                     self.audit.push("explicit_copy".to_string());
-                    self.copies.push(text);
+                    self.copied = Some(text);
                 }
                 Effect::CommitWrite { claim } => {
                     // The reducer stored `claim` on the session before this call.

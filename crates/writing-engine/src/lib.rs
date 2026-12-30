@@ -1,4 +1,6 @@
 //! Clean mode compares one candidate with the original and never writes it.
+//! Frozen rewrite scores stay pending as acceptance. A meaning pass stays
+//! refused until 100 distinct human-reviewed attempts exist.
 //!
 //! The default build has no cloud adapter. The `bedrock` feature still refuses
 //! a live call. Responses used in tests are supplied by the caller. A cloud
@@ -16,8 +18,9 @@ mod review;
 pub use clean::{clean_locally, MODE_INSTRUCTIONS};
 pub use dictionary::{apply_dictionary, Dictionary, DictionaryError};
 pub use evaluate::{
-    held_out_plan, rewrite_evidence, run_frozen, run_rewrite_eval, score_rewrite, EvalReport,
-    FrozenCase, HeldOutPlan, RewriteCase, RewriteScore,
+    held_out_plan, meaning_from_speech_wer, meaning_pass, meaning_rate_percent, rewrite_evidence,
+    rewrite_quality_pending, run_frozen, run_rewrite_eval, score_rewrite, EvalReport, FrozenCase,
+    HeldOutPlan, RewriteCase, RewriteScore,
 };
 pub use gated::{attempt_cloud_clean, CloudCleanRequest};
 pub use modes::{preview_mode, Mode, ModePreview, ModeSwitches};

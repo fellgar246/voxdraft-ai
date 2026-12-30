@@ -7,6 +7,7 @@ import type { ShellView } from "./types";
 import "./styles.css";
 
 const view = readView(window.location.search);
+document.documentElement.dataset.view = view;
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

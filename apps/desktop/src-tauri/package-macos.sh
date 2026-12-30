@@ -26,6 +26,24 @@ if [ ! -x node_modules/.bin/tauri ]; then
   exit 1
 fi
 
+# macOS ties the microphone and Accessibility grants to the signature. An ad-hoc
+# signature changes with every build. A certificate made on this Mac does not, so
+# use it when it exists. It is not trusted, so list it without the validity filter.
+local_identity="VoxDraft Local Signing"
+if [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
+  matches=$(security find-identity -p codesigning 2>/dev/null |
+    sed -n '1,/identities found/p' | grep -cF "\"$local_identity\"" || true)
+  if [ "$matches" -gt 1 ]; then
+    echo "more than one certificate is named $local_identity; keep only one" >&2
+    exit 1
+  fi
+  if [ "$matches" -eq 1 ]; then
+    APPLE_SIGNING_IDENTITY="$local_identity"
+    export APPLE_SIGNING_IDENTITY
+  fi
+fi
+echo "signing identity: ${APPLE_SIGNING_IDENTITY:-ad-hoc}"
+
 npm run build
 ./node_modules/.bin/tauri build --bundles app
 
@@ -44,5 +62,18 @@ if [ -z "$bundle" ]; then
 fi
 
 "$desktop/src-tauri/inspect-bundle.sh" "$bundle"
+
+# A requirement that names the code hash belongs to one build only.
+if [ -n "${APPLE_SIGNING_IDENTITY:-}" ] && [ "$APPLE_SIGNING_IDENTITY" != "-" ]; then
+  requirement=$(codesign -d -r- "$bundle" 2>/dev/null || true)
+  case "$requirement" in
+    *cdhash* | "")
+      echo "the bundle was not signed with $APPLE_SIGNING_IDENTITY" >&2
+      exit 1
+      ;;
+  esac
+fi
+
 echo "local bundle ready for inspection: $bundle"
-echo "signing, notarisation, and the physical pilot stay pending"
+echo "this package is for local use on this Mac"
+echo "Developer ID signing, notarisation, distribution, and the physical pilot stay pending"

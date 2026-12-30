@@ -75,6 +75,8 @@ pub enum DomainEvent {
     RecheckFocus(FocusSnapshot),
     ExplicitCopy,
     Lock,
+    /// The person typed, clicked, or scrolled in Review.
+    KeepReview,
     ExpireReview,
     WriteSettled {
         outcome: InsertOutcome,
@@ -195,6 +197,7 @@ pub fn reduce(state: &CoreState, event: &DomainEvent, now_ms: u64) -> Outcome {
         DomainEvent::RecheckFocus(snapshot) => recheck_focus(state, *snapshot, now_ms),
         DomainEvent::ExplicitCopy => explicit_copy(state),
         DomainEvent::Lock => lock_session(state),
+        DomainEvent::KeepReview => keep_review(state, now_ms),
         DomainEvent::ExpireReview => expire_review(state, now_ms),
         DomainEvent::WriteSettled { outcome } => settle_write(state, *outcome, now_ms),
     }
@@ -531,6 +534,27 @@ fn lock_session(state: &CoreState) -> Outcome {
     }
 }
 
+/// Restarts the idle time. The revision stays, because no content changed.
+fn keep_review(state: &CoreState, now_ms: u64) -> Outcome {
+    let Some(session) = &state.session else {
+        return unchanged(state);
+    };
+    if session.phase != Phase::Reviewing {
+        return unchanged(state);
+    }
+    let mut session = session.clone();
+    session.updated_ms = now_ms;
+    session.review_warning = false;
+    Outcome {
+        state: CoreState {
+            session: Some(session),
+            results: state.results.clone(),
+        },
+        effects: Vec::new(),
+        output: CommandOutput::Empty,
+    }
+}
+
 fn expire_review(state: &CoreState, now_ms: u64) -> Outcome {
     let Some(session) = &state.session else {
         return unchanged(state);
@@ -614,8 +638,9 @@ fn command_result(state: &CoreState, command: &DomainCommand) -> Outcome {
     )
 }
 
+/// Review text is never kept here. Reading it again has no effect to deduplicate.
 fn remember(state: &CoreState, request_id: &str, output: CommandOutput) -> Outcome {
-    if request_id.is_empty() {
+    if request_id.is_empty() || matches!(output, CommandOutput::Review { .. }) {
         return Outcome {
             state: state.clone(),
             effects: Vec::new(),
@@ -855,6 +880,20 @@ mod tests {
             second.state.session().unwrap().revision(),
             state.session().unwrap().revision()
         );
+    }
+
+    #[test]
+    fn disclosed_text_leaves_with_the_session() {
+        let state = reviewing_state();
+        let command = review_command(WindowRole::Review, WindowRole::Review, "read");
+        let read = reduce(&state, &DomainEvent::Command(command.clone()), 4);
+        assert_eq!(read.output.disclosed_text(), Some(SENTINEL));
+        for event in [DomainEvent::Cancel, DomainEvent::Lock] {
+            let closed = reduce(&read.state, &event, 5).state;
+            assert!(!format!("{closed:?}").contains(SENTINEL));
+            let again = reduce(&closed, &DomainEvent::Command(command.clone()), 6);
+            assert!(!format!("{again:?}").contains(SENTINEL));
+        }
     }
 
     #[test]
