@@ -29,3 +29,4 @@ pub use scope::{portable_scope, PortablePackage, PortableScope};
 pub use workflow::check_workflow;
 
 pub const WORKFLOW_YML: &str = include_str!("../../.github/workflows/ci.yml");
+pub const RUST_TOOLCHAIN_TOML: &str = include_str!("../../rust-toolchain.toml");

@@ -1,3 +1,5 @@
+use crate::RUST_TOOLCHAIN_TOML;
+
 /// Checks the pull-request workflow for pinned actions and a closed permission set.
 pub fn check_workflow(workflow: &str) -> Result<(), String> {
     let lowered = workflow.to_ascii_lowercase();
@@ -82,7 +84,8 @@ pub fn check_workflow(workflow: &str) -> Result<(), String> {
         )?;
     }
 
-    for (index, line) in workflow.lines().enumerate() {
+    let lines: Vec<&str> = workflow.lines().collect();
+    for (index, line) in lines.iter().enumerate() {
         let trimmed = line.trim();
         let Some(rest) = trimmed.strip_prefix("- uses:") else {
             continue;
@@ -97,8 +100,34 @@ pub fn check_workflow(workflow: &str) -> Result<(), String> {
             pinned,
             &format!("line {}: {action} is not pinned to a commit", index + 1),
         )?;
+        if action == "dtolnay/rust-toolchain" {
+            require(
+                step_toolchain(&lines[index + 1..]) == project_toolchain(),
+                &format!(
+                    "line {}: the step must install the version in rust-toolchain.toml",
+                    index + 1
+                ),
+            )?;
+        }
     }
     Ok(())
+}
+
+/// The pinned action does not read `rust-toolchain.toml`, so the step has to repeat the version.
+fn step_toolchain<'a>(following: &[&'a str]) -> Option<&'a str> {
+    following
+        .iter()
+        .map(|line| line.trim())
+        .take_while(|line| !line.is_empty() && !line.starts_with("- "))
+        .find_map(|line| line.strip_prefix("toolchain:"))
+        .map(str::trim)
+}
+
+fn project_toolchain() -> Option<&'static str> {
+    RUST_TOOLCHAIN_TOML
+        .lines()
+        .find_map(|line| line.strip_prefix("channel = "))
+        .map(|value| value.trim_matches('"'))
 }
 
 fn action_label(spec: &str) -> &str {
@@ -140,6 +169,20 @@ mod tests {
 
         let with_secret = format!("{WORKFLOW_YML}\n# secrets.EXAMPLE\n");
         assert!(check_workflow(&with_secret).is_err());
+    }
+
+    #[test]
+    fn every_rust_step_installs_the_project_version() {
+        assert_eq!(project_toolchain(), Some("1.100.1"));
+        let step = "          toolchain: 1.100.1\n";
+        assert_eq!(WORKFLOW_YML.matches(step).count(), 4);
+
+        let one_missing = WORKFLOW_YML.replacen(step, "", 1);
+        let error = check_workflow(&one_missing).unwrap_err();
+        assert!(error.contains("rust-toolchain.toml"), "{error}");
+
+        let another = WORKFLOW_YML.replace(step, "          toolchain: stable\n");
+        assert!(check_workflow(&another).is_err());
     }
 
     #[test]
